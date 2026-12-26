@@ -117,12 +117,15 @@ durations.
 are unchanged:
 
 ```json
-{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000 }
+{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000,
+  "server_url": "http://otherbox:8080" }
 ```
 
 Resolution: `device:{id}` → `default` → `clip: null`. Brightness resolves
 device override → default assignment → `BRIGHTNESS` env (1.0); fade likewise via
-`FADE_MS` (0).
+`FADE_MS` (0). `server_url` makes the board move to another server at its next
+poll (persisted in NVM when available) — use it to re-home a board without USB
+access to its `settings.toml`.
 
 ### `GET /api/v1/devices`
 

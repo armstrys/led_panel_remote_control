@@ -47,6 +47,29 @@ RETRY_MAX_S = 30.0
 BRIGHTNESS_STEPS = 32  # a 256-entry repalette costs ~6 ms on the board
 
 
+def nvm_load_url():
+    """Server URL saved in NVM by a remote switch, or None."""
+    nvm = microcontroller.nvm
+    if not nvm or len(nvm) < 6 or bytes(nvm[0:4]) != b"LPC1":
+        return None
+    end = 4
+    while end < len(nvm) and nvm[end] != 0:
+        end += 1
+    return bytes(nvm[4:end]).decode() if end > 4 else None
+
+
+def nvm_save_url(url):
+    """Persist the server URL across reboots. False when NVM is unavailable."""
+    nvm = microcontroller.nvm
+    raw = url.encode()
+    if not nvm or len(raw) + 5 > len(nvm):
+        return False
+    nvm[0:4] = b"LPC1"
+    nvm[4 : 4 + len(raw)] = raw
+    nvm[4 + len(raw)] = 0
+    return True
+
+
 def connect_wifi():
     while True:
         try:
@@ -129,7 +152,9 @@ def main():
     display, bitmap, palette = make_display()
     connect_wifi()
     pool = socketpool.SocketPool(wifi.radio)
-    host, port = net.split_url(SERVER_URL)
+    served_by = nvm_load_url() or SERVER_URL  # a remote switch outlives a reboot
+    host, port = net.split_url(served_by)
+    print("serving from", served_by)
     auth = {"Authorization": "Bearer " + TOKEN}
     path = (
         f"/api/v1/device/{DEVICE_ID}/manifest?width={W}&height={H}"
@@ -157,6 +182,9 @@ def main():
         "fade_ms": 0,
         "step": 0,
         "fading": False,
+        "url": served_by,
+        "host": host,
+        "port": port,
     }
     apply_level(palette, 0.0)  # boot dark; the first manifest fades up
 
@@ -191,13 +219,25 @@ def main():
         headers = auth
         if state["etag"]:
             headers = {"Authorization": auth["Authorization"], "If-None-Match": state["etag"]}
-        status, resp_headers, body = net.get(pool, host, port, path, headers)
+        status, resp_headers, body = net.get(pool, state["host"], state["port"], path, headers)
         state["next_poll"] = time.monotonic() + state["poll_ms"] / 1000.0
         if status == 304:
             return
         if status != 200:
             raise OSError("manifest %d" % status)
         manifest = json.loads(body)
+        wanted = manifest.get("server_url")
+        if wanted and wanted != state["url"]:
+            # Remote move: the server we are talking to can hand us to another.
+            state["url"] = wanted
+            state["host"], state["port"] = net.split_url(wanted)
+            state["etag"] = None        # re-read the manifest from the new server
+            state["next_poll"] = 0.0    # ...straight away
+            state["backoff"] = 0.0
+            saved = nvm_save_url(wanted)
+            # Keep playing the current clip until the new server answers.
+            print("server ->", wanted, "(saved)" if saved else "(not saved: no NVM)")
+            return
         state["etag"] = resp_headers.get("etag")
         state["poll_ms"] = int(manifest.get("poll_interval_ms", 2000))
         brightness = manifest.get("brightness")
@@ -220,7 +260,9 @@ def main():
             return
         if clip["hash"] == state["hash"]:
             return
-        status, _, length = net.get_into(pool, host, port, clip["url"], auth, buf)
+        status, _, length = net.get_into(
+            pool, state["host"], state["port"], clip["url"], auth, buf
+        )
         if status != 200:
             raise OSError("asset %d" % status)
         meta = net.parse_zclip(memoryview(buf)[:length])

@@ -208,6 +208,7 @@ Response `200`:
   "poll_interval_ms": 2000,
   "brightness": 0.75,
   "fade_ms": 30000,
+  "server_url": null,
   "truncated": false,
   "clip": {
     "hash": "ab12...",
@@ -219,6 +220,10 @@ Response `200`:
 ```
 
 `clip` may be `null` (display all black). `brightness` optional (`0.0–1.0`).
+`server_url`, when set, tells the board to move to that server: the client switches
+host on the spot, re-reads the manifest there, and keeps playing its current clip
+until the new server answers. It is saved in NVM when the board has any, so the
+move survives a reboot; without NVM it lasts until the board restarts.
 `fade_ms` is how long the board takes to ramp to `brightness` (0 = instant).
 Because the board boots dark and ramps to the first manifest's brightness, a
 large `fade_ms` (e.g. 30000) gives a gentle wake-up sequence.
@@ -297,9 +302,10 @@ GIF ingest clamps per-frame duration to ≥ 20 ms.
 #### `PUT /api/v1/assign/{target}`
 
 `target` is `device:{device_id}` or `default`.
-Body: `{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000 }` — partial
-update; omitted fields are left unchanged. Setting only `brightness` and/or
-`fade_ms` (no `playlist`) is allowed.
+Body: `{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000,
+"server_url": "http://otherbox:8080" }` — partial update; omitted fields are
+left unchanged. Setting only `brightness`, `fade_ms` and/or `server_url` (no
+`playlist`) is allowed. `server_url` must start with `http://` or `https://`.
 
 Brightness and fade are per-device (a mounting property), resolved as device override →
 `default` assignment → `BRIGHTNESS` env default (1.0), and included in the

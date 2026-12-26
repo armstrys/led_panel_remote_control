@@ -29,6 +29,7 @@ class AssignBody(BaseModel):
     playlist: str | None = None
     brightness: float | None = Field(default=None, ge=0.0, le=1.0)
     fade_ms: int | None = Field(default=None, ge=0, le=3_600_000)
+    server_url: str | None = None
 
 
 def _strip_etag(value: str) -> str:
@@ -272,8 +273,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="target must be default or device:{id}")
         if body.playlist is not None and store.get_playlist(body.playlist) is None:
             raise HTTPException(status_code=400, detail=f"unknown playlist {body.playlist}")
+        if body.server_url is not None and not body.server_url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="server_url must start with http:// or https://")
         result = store.put_assignment(
-            target, body.playlist, body.brightness, body.fade_ms
+            target, body.playlist, body.brightness, body.fade_ms, body.server_url
         )
         store.gc()
         return {"target": target, **result}
