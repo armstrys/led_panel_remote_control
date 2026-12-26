@@ -109,6 +109,37 @@ uv run python ../tools/wake_preview.py --playlist demo-hello --fade-ms 30000 \
     --out ../previews/wake.gif     # plays the whole fade in 2 s
 ```
 
+## Pushing config straight to a board
+
+The board's address book (`SERVER_URL`, `DEVICE_ID`, `DEVICE_TOKEN`, geometry)
+lives on the device, not on the server — a board must know a server before it can
+ask one anything, so a server cannot be the thing that tells it where to go.
+
+The client runs a small config endpoint on the board (port `CONFIG_PORT`, default
+8088) and advertises `<device_id>.local` over mDNS:
+
+```sh
+# read it
+tools/push_config.py --host scoreboard-1.local
+
+# push a new server / identity; applied immediately, kept in NVM across reboots
+tools/push_config.py --host scoreboard-1.local \
+    --server-url http://ledbox.local:8080 --device-id scoreboard-1 --device-token "$DEVICE_TOKEN"
+```
+
+- `PUT /config` accepts `server_url`, `device_id`, `device_token`; it switches
+  host immediately (ETag cleared, next poll right away) while the current clip
+  keeps playing, and stores the values in `microcontroller.nvm` (if the board has
+  NVM; otherwise the push lasts until reboot).
+- Geometry (`panel_width/height`, rotations, mirror, sizes) is rejected with a
+  400 — it needs a new display buffer, so it stays in `settings.toml`.
+- Precedence at boot: NVM record over `settings.toml`.
+- No auth on the endpoint: it is a LAN endpoint on the same plaintext footing as
+  the rest of the API. Set `CONFIG_PORT = 0` in `settings.toml` to disable it.
+
+Everything else about a board is already server-side and needs no USB:
+playlist and clip, `brightness`, `fade_ms`, `POLL_INTERVAL_MS`.
+
 ## Deploy the client
 
 ```sh

@@ -10,10 +10,12 @@ import os
 import time
 
 import board
+import config as cfgmod
 import displayio
 import framebufferio
 import microcontroller
 import rgbmatrix
+import select
 import socketpool
 import wifi
 
@@ -36,15 +38,135 @@ ADDR_PINS = (PANEL_HEIGHT // 2).bit_length() - 1
 W = PANEL_WIDTH * PANELS_ACROSS
 H = PANEL_HEIGHT * PANELS_DOWN
 MAX_CLIP_BYTES = int(os.getenv("MAX_CLIP_BYTES", 131072))
-DEVICE_ID = os.getenv("DEVICE_ID", "panel")
-SERVER_URL = os.getenv("SERVER_URL", "")
-TOKEN = os.getenv("DEVICE_TOKEN", "")
+CONFIG_PORT = int(os.getenv("CONFIG_PORT", 8088))
 SSID = os.getenv("CIRCUITPY_WIFI_SSID")
 PASSWORD = os.getenv("CIRCUITPY_WIFI_PASSWORD")
+
+# Values pushed to the board over HTTP (config.py) win over settings.toml and are
+# kept in NVM so they survive a reboot.
+CONF = cfgmod.merge(cfgmod.defaults(os.getenv), cfgmod.load_nvm(microcontroller.nvm))
+SERVER_URL = CONF["server_url"]
+DEVICE_ID = CONF["device_id"]
+TOKEN = CONF["device_token"]
 
 RETRY_MIN_S = 1.0
 RETRY_MAX_S = 30.0
 BRIGHTNESS_STEPS = 32  # a 256-entry repalette costs ~6 ms on the board
+
+
+def manifest_path(device_id=None):
+    path = (
+        f"/api/v1/device/{device_id or DEVICE_ID}/manifest?width={W}&height={H}"
+        f"&rotation={ROTATION}&mirror={MIRROR}&max_clip_bytes={MAX_CLIP_BYTES}"
+    )
+    if PANEL_ROTATIONS:
+        path += (
+            f"&panel_width={PANEL_WIDTH}&panel_height={PANEL_HEIGHT}"
+            f"&panel_rotations={PANEL_ROTATIONS}"
+        )
+    return path
+
+
+def start_control(pool):
+    """Listener for direct config pushes. None when it cannot be opened."""
+    if not CONFIG_PORT:
+        return None
+    try:
+        sock = pool.socket(pool.AF_INET, pool.SOCK_STREAM)
+        sock.setsockopt(pool.SOL_SOCKET, pool.SO_REUSEADDR, 1)
+        sock.bind(("0.0.0.0", CONFIG_PORT))
+        sock.listen(1)
+        return sock
+    except Exception as exc:
+        print("config listener off:", exc)
+        return None
+
+
+def advertise_mdns():
+    """Make the board reachable as <device-id>.local on the LAN."""
+    try:
+        import mdns
+
+        server = mdns.Server(wifi.radio)
+        server.hostname = DEVICE_ID
+        server.advertise_service(service_type="_ledpanel", protocol="_tcp", port=CONFIG_PORT)
+    except Exception as exc:
+        print("mdns off:", exc)
+
+
+def _reply(conn, status, payload):
+    body = json.dumps(payload).encode()
+    reason = "OK" if status == 200 else "Error"
+    conn.send(
+        ("HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n"
+         "Content-Length: %d\r\nConnection: close\r\n\r\n" % (status, reason, len(body))).encode()
+        + body
+    )
+
+
+def handle_control(listener, state, conf, apply):
+    """One config request: GET /config shows it, PUT /config changes it."""
+    try:
+        conn, _ = listener.accept()
+    except OSError:
+        return
+    try:
+        conn.settimeout(0.3)
+        buf = bytearray(256)
+        data = b""
+        while b"\r\n\r\n" not in data:
+            n = conn.recv_into(buf)
+            if not n:
+                break
+            data += bytes(buf[:n])
+            if len(data) > 2048:
+                break
+        if b"\r\n\r\n" not in data:
+            return
+        head, _, body = data.partition(b"\r\n\r\n")
+        lines = head.decode().split("\r\n")
+        method, path, _ = lines[0].split(" ", 2)
+        length = 0
+        for line in lines[1:]:
+            key, _, value = line.partition(":")
+            if key.strip().lower() == "content-length":
+                length = int(value.strip())
+        while len(body) < length:
+            n = conn.recv_into(buf)
+            if not n:
+                break
+            body += bytes(buf[:n])
+        if path.startswith("/config"):
+            if method == "GET":
+                _reply(conn, 200, {
+                    "server_url": conf["server_url"],
+                    "device_id": conf["device_id"],
+                    "device_token_set": bool(conf["device_token"]),
+                    "pushed": cfgmod.load_nvm(microcontroller.nvm) is not None,
+                    "geometry": {"width": W, "height": H, "rotation": ROTATION,
+                                 "mirror": MIRROR, "panel_width": PANEL_WIDTH,
+                                 "panel_height": PANEL_HEIGHT,
+                                 "panel_rotations": PANEL_ROTATIONS},
+                })
+            elif method == "PUT":
+                try:
+                    patch = cfgmod.validate(json.loads(body))
+                except Exception as exc:
+                    _reply(conn, 400, {"detail": str(exc)})
+                    return
+                record = dict(cfgmod.load_nvm(microcontroller.nvm) or {})
+                record.update(patch)
+                saved = cfgmod.save_nvm(microcontroller.nvm, record)
+                apply(patch)
+                _reply(conn, 200, {"changed": sorted(patch.keys()), "saved": saved})
+            else:
+                _reply(conn, 405, {"detail": "use GET or PUT"})
+        else:
+            _reply(conn, 404, {"detail": "try /config"})
+    except Exception as exc:
+        print("control:", exc)
+    finally:
+        conn.close()
 
 
 def connect_wifi():
@@ -129,18 +251,6 @@ def main():
     display, bitmap, palette = make_display()
     connect_wifi()
     pool = socketpool.SocketPool(wifi.radio)
-    host, port = net.split_url(SERVER_URL)
-    auth = {"Authorization": "Bearer " + TOKEN}
-    path = (
-        f"/api/v1/device/{DEVICE_ID}/manifest?width={W}&height={H}"
-        f"&rotation={ROTATION}&mirror={MIRROR}&max_clip_bytes={MAX_CLIP_BYTES}"
-    )
-    if PANEL_ROTATIONS:
-        path += (
-            f"&panel_width={PANEL_WIDTH}&panel_height={PANEL_HEIGHT}"
-            f"&panel_rotations={PANEL_ROTATIONS}"
-        )
-
     buf = bytearray(MAX_CLIP_BYTES)
     state = {
         "clip": None,
@@ -157,10 +267,37 @@ def main():
         "fade_ms": 0,
         "step": 0,
         "fading": False,
+        "conf": dict(CONF),
     }
+    state["host"], state["port"] = net.split_url(state["conf"]["server_url"])
+    state["auth"] = {"Authorization": "Bearer " + state["conf"]["device_token"]}
+    state["path"] = manifest_path()
     apply_level(palette, 0.0)  # boot dark; the first manifest fades up
 
+    def apply_config(patch):
+        """A config push arrived: switch servers without a reboot."""
+        conf = state["conf"]
+        for key, value in patch.items():
+            conf[key] = value
+        state["host"], state["port"] = net.split_url(conf["server_url"])
+        state["auth"] = {"Authorization": "Bearer " + conf["device_token"]}
+        state["path"] = manifest_path()
+        state["etag"] = None
+        state["next_poll"] = 0.0
+        state["backoff"] = 0.0
+        print("config pushed:", sorted(patch.keys()), "-> server", conf["server_url"])
+
+    listener = start_control(pool)
+    poller = None
+    if listener:
+        advertise_mdns()
+        poller = select.poll()
+        poller.register(listener, select.POLLIN)
+        print("config endpoint on port", CONFIG_PORT, "as", DEVICE_ID + ".local")
+
     def tick():
+        if poller is not None and poller.poll(0):
+            handle_control(listener, state, state["conf"], apply_config)
         target = state["target"]
         if target is None:
             return
@@ -188,10 +325,15 @@ def main():
             print("brightness settled at %.2f" % target)
 
     def poll_once():
-        headers = auth
+        headers = state["auth"]
         if state["etag"]:
-            headers = {"Authorization": auth["Authorization"], "If-None-Match": state["etag"]}
-        status, resp_headers, body = net.get(pool, host, port, path, headers)
+            headers = {
+                "Authorization": state["auth"]["Authorization"],
+                "If-None-Match": state["etag"],
+            }
+        status, resp_headers, body = net.get(
+            pool, state["host"], state["port"], state["path"], headers
+        )
         state["next_poll"] = time.monotonic() + state["poll_ms"] / 1000.0
         if status == 304:
             return
@@ -220,7 +362,9 @@ def main():
             return
         if clip["hash"] == state["hash"]:
             return
-        status, _, length = net.get_into(pool, host, port, clip["url"], auth, buf)
+        status, _, length = net.get_into(
+            pool, state["host"], state["port"], clip["url"], state["auth"], buf
+        )
         if status != 200:
             raise OSError("asset %d" % status)
         meta = net.parse_zclip(memoryview(buf)[:length])

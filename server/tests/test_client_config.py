@@ -1,0 +1,65 @@
+"""Host tests for client/config.py - the device's pushed-config logic."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+CLIENT = Path(__file__).resolve().parents[2] / "client"
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("client_config", CLIENT / "config.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_settings_defaults_are_overlaid_by_pushed_values():
+    cfg = load()
+    env = {"SERVER_URL": "http://old:8080", "DEVICE_ID": "wall-a", "DEVICE_TOKEN": "tok"}
+    base = cfg.defaults(lambda k, d="": env.get(k, d))
+    assert cfg.merge(base, None) == base
+    merged = cfg.merge(base, {"server_url": "http://new:8080", "device_id": "wall-b"})
+    assert merged["server_url"] == "http://new:8080"
+    assert merged["device_id"] == "wall-b"
+    assert merged["device_token"] == "tok"  # untouched
+
+
+def test_validate_accepts_pushable_and_rejects_the_rest():
+    cfg = load()
+    assert cfg.validate({"server_url": "http://new:8080"}) == {"server_url": "http://new:8080"}
+    for bad in (
+        {"server_url": "new:8080"},          # no scheme
+        {"server_url": ""},
+        {"device_id": 7},                    # not a string
+        {"panel_width": "64"},               # geometry needs settings.toml
+        {"brightness": "0.5"},               # not a pushable key
+        {},                                  # nothing to change
+        {"unknown": "x"},
+    ):
+        with pytest.raises(ValueError):
+            cfg.validate(bad)
+    with pytest.raises(ValueError):
+        cfg.validate(["not", "a", "dict"])
+
+
+def test_nvm_record_round_trip_and_absent_nvm():
+    cfg = load()
+    nvm = bytearray(64)
+    assert cfg.load_nvm(nvm) is None            # blank NVM
+    assert cfg.load_nvm(None) is None            # boards without NVM
+    assert cfg.save_nvm(None, {"server_url": "x"}) is False
+
+    record = {"server_url": "http://new:8080", "device_id": "wall-b"}
+    assert cfg.save_nvm(nvm, record) is True
+    assert cfg.load_nvm(nvm) == record
+    assert nvm[:4] == b"LPC2"                    # magic guards the record
+
+    # a record bigger than the NVM is refused rather than truncated
+    assert cfg.save_nvm(bytearray(16), {"server_url": "http://" + "x" * 40}) is False
+
+    # garbage after the magic reads as "no record" instead of raising
+    corrupt = bytearray(b"LPC2{not json\x00")
+    assert cfg.load_nvm(corrupt) is None

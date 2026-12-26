@@ -458,6 +458,25 @@ Default content: up to 60 frames at 64×32.
 - Peak well under ESP32-S3 2 MB PSRAM. No clip writes to flash in the default
   path.
 
+## 7.5 Pushing config straight to the board
+
+Where the board is served from cannot come from a server — the board has to know
+a server before it can ask one anything. So that config lives on the device and
+is pushed directly to it over the LAN:
+
+- The client runs a tiny HTTP endpoint on `CONFIG_PORT` (default 8088):
+  - `GET /config` → `server_url`, `device_id`, `device_token_set`, `pushed`,
+    and the read-only geometry in use.
+  - `PUT /config` → any of `server_url`, `device_id`, `device_token`. Applied
+    immediately (new host/device/token, ETag cleared, next poll immediate) and
+    stored in `microcontroller.nvm`, so it survives a reboot. Geometry is
+    rejected: it needs a new display buffer, so it stays in `settings.toml`.
+- The board advertises `<device_id>.local` and `_ledpanel._tcp` over mDNS when
+  the firmware supports `mdns`, so the pusher does not need its address.
+- `tools/push_config.py` is the stdlib-only pusher.
+- Precedence at boot: NVM record over `settings.toml`. No auth on the endpoint
+  (LAN plaintext, same posture as the rest of §5).
+
 ## 8. Reference publisher script
 
 `scripts/publish.py` — stdlib-only Python (urllib). `SERVER_URL` and
