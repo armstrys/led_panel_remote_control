@@ -222,8 +222,13 @@ class Store:
                 " ON CONFLICT(id) DO UPDATE SET width=excluded.width, height=excluded.height,"
                 " rotation=excluded.rotation, mirror=excluded.mirror,"
                 " max_clip_bytes=excluded.max_clip_bytes, last_seen=excluded.last_seen,"
-                " panel_width=excluded.panel_width, panel_height=excluded.panel_height,"
-                " panel_rotations=excluded.panel_rotations",
+                # COALESCE: a poll that omits the panel fields (e.g. a bare
+                # width/height probe from a tool) must not wipe the stored
+                # profile - the board itself always sends them, so they self-heal
+                # on its next poll anyway.
+                " panel_width=COALESCE(excluded.panel_width, devices.panel_width),"
+                " panel_height=COALESCE(excluded.panel_height, devices.panel_height),"
+                " panel_rotations=COALESCE(excluded.panel_rotations, devices.panel_rotations)",
                 (
                     device_id,
                     profile.width,

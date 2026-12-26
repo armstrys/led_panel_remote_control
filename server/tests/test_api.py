@@ -154,6 +154,16 @@ def test_devices_expose_the_profile_needed_to_verify_a_manifest(client):
             device["panel_height"], device["panel_rotations"]) == (64, 64, 64, 32, "180,0")
 
 
+def test_bare_manifest_poll_does_not_wipe_the_panel_profile(client):
+    wall = {"width": 64, "height": 64, "rotation": 0, "mirror": 0,
+            "panel_width": 64, "panel_height": 32, "panel_rotations": "180,0"}
+    assert client.get(MANIFEST, params=wall, headers=DEV).status_code == 200
+    # a tool probing with only width/height must leave the profile intact
+    assert client.get(MANIFEST, params={"width": 64, "height": 64}, headers=DEV).status_code == 200
+    device = client.get("/api/v1/devices", headers=PUB).json()[0]
+    assert (device["panel_width"], device["panel_height"], device["panel_rotations"]) == (64, 32, "180,0")
+
+
 def test_no_assignment_means_null_clip(client):
     body = client.get(MANIFEST, params=GEOM, headers=DEV).json()
     assert body["clip"] is None and body["truncated"] is False

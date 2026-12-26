@@ -232,7 +232,9 @@ quoted string in `If-None-Match`; the server strips quotes before comparing and
 returns `304 Not Modified` on match. `version` in the JSON body is unquoted.
 
 First contact auto-registers the device with the supplied geometry; every poll
-updates its profile and `last_seen`. Geometry is validated server-side:
+updates its profile and `last_seen`. A poll that omits the optional panel fields
+(`panel_width`, `panel_height`, `panel_rotations`) leaves the stored panel profile
+as it was, so a bare `width`/`height` probe from a tool cannot wipe it. Geometry is validated server-side:
 `1 ≤ width,height ≤ 255` (the `.zclip` header stores both as uint8),
 `rotation ∈ {0,90,180,270}`, `mirror ∈ {0,1}`. `max_clip_bytes` is clamped to
 the server's `MAX_CLIP_BYTES`.
