@@ -83,15 +83,17 @@ def start_control(pool):
 
 
 def advertise_mdns():
-    """Make the board reachable as <device-id>.local on the LAN."""
+    """Make the board reachable as <device-id>.local. Returns True on success."""
     try:
         import mdns
 
         server = mdns.Server(wifi.radio)
         server.hostname = DEVICE_ID
         server.advertise_service(service_type="_ledpanel", protocol="_tcp", port=CONFIG_PORT)
+        return True
     except Exception as exc:
         print("mdns off:", exc)
+        return False
 
 
 def _reply(conn, status, payload):
@@ -143,6 +145,9 @@ def handle_control(listener, state, conf, apply):
                     "device_id": conf["device_id"],
                     "device_token_set": bool(conf["device_token"]),
                     "pushed": cfgmod.load_nvm(microcontroller.nvm) is not None,
+                    "nvm_bytes": len(microcontroller.nvm) if microcontroller.nvm else 0,
+                    "mdns": state.get("mdns", False),
+                    "config_port": CONFIG_PORT if state.get("control") else 0,
                     "geometry": {"width": W, "height": H, "rotation": ROTATION,
                                  "mirror": MIRROR, "panel_width": PANEL_WIDTH,
                                  "panel_height": PANEL_HEIGHT,
@@ -290,10 +295,11 @@ def main():
     listener = start_control(pool)
     poller = None
     if listener:
-        advertise_mdns()
+        state["mdns"] = advertise_mdns()
         poller = select.poll()
         poller.register(listener, select.POLLIN)
         print("config endpoint on port", CONFIG_PORT, "as", DEVICE_ID + ".local")
+    state["control"] = bool(listener)
 
     def tick():
         if poller is not None and poller.poll(0):

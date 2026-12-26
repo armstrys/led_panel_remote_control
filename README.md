@@ -1,9 +1,30 @@
 # led_panel_remote_control
 
-Server + CircuitPython client for HUB75 LED matrix walls.
+**Change what an LED matrix wall is showing without touching it.**
 
-Spec: [`SPEC.md`](SPEC.md). Server renders every attached HUB75 panel into a
-finished RGB332 `.zclip`; the board only blits bytes.
+Normally these boards are stuck behind a USB cable: edit CircuitPython on a
+laptop, copy files to `CIRCUITPY`, restart, repeat — one board, one machine, one
+language, and a physical connection every time the content changes. This project
+takes the board out of that loop. A server renders every attached panel into a
+finished framebuffer and serves it over HTTP; the board polls, downloads one
+clip, and plays it from RAM.
+
+- **No physical connection to change the display.** No USB, no flashing, no file
+  copying. The board can live on a wall across the house and you still change
+  what it shows from your desk — including which content, how bright, how it
+  fades, and which server it talks to.
+- **Any language, any program, any agent.** Publishing is three plain HTTP calls
+  — upload content, name a playlist, assign it — so it is `curl`, Python, Go, a
+  cron job, a dashboard, or an LLM agent. Nothing about it is CircuitPython.
+- **The board stops being the bottleneck.** It never decodes, scales, rotates,
+  dithers, or composites: the server does that once per panel geometry (rotation,
+  mirror, per-panel upside-down mountings) and ships an RGB332 framebuffer. The
+  firmware is builtins only — no Adafruit libraries — and just blits bytes.
+- **The only limits are network latency and bandwidth.** Clips play locally from
+  memory, so playback is jitter-free and a dropped connection leaves the last
+  clip running. A change lands at the board's next clip boundary.
+
+Spec: [`SPEC.md`](SPEC.md).
 
 ## Layout
 
@@ -12,8 +33,9 @@ server/          FastAPI + numpy/Pillow + sqlite + blob store (Docker build cont
 server/app/      config, render, zclip, ingest, store, manifest, main
 server/tests/    pytest suite
 bench/           blit_bench.py (fps gate), net_probe.py (bare-MCU probe)
-client/          what goes on CIRCUITPY: code.py, net.py, palette.py
-tools/           deploy_client.sh, gen_palette.py, testcard.py, demo.py, preview.py, wake_preview.py
+client/          what goes on CIRCUITPY: code.py, net.py, palette.py, config.py
+tools/           deploy_client.sh, push_config.py, gen_palette.py, testcard.py, demo.py,
+                 preview.py, wake_preview.py
 previews/        PNG/GIF renders of what the wall should show (regenerate with preview.py)
 ```
 
