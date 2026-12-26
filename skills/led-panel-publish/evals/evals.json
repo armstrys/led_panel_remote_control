@@ -1,0 +1,54 @@
+{
+  "skill_name": "led-panel-publish",
+  "evals": [
+    {
+      "id": 0,
+      "prompt": "can you put this image on the wall? its at evals/files/score.png, final score 3-2. and leave it there all evening, dont scroll it away",
+      "expected_output": "The score image is published as a single long-held item and assigned to the real device id, so the wall shows it for hours.",
+      "files": ["evals/files/score.png"],
+      "expectations": [
+        "Content was uploaded through POST /api/v1/content and is listed by GET /api/v1/content",
+        "A playlist exists whose items reference that content id exactly once",
+        "That playlist's duration_ms is at least 60000 (long hold) rather than relying on the default 1000 ms per frame",
+        "The playlist is assigned to a device id that actually exists in GET /api/v1/devices (not an invented id)",
+        "The manifest for that device, built from its full profile, reports clip.frame_count == 1 and truncated == false"
+      ]
+    },
+    {
+      "id": 1,
+      "prompt": "make the display do a slow sunrise that takes about 30 seconds to come up to full brightness, then stay bright",
+      "expected_output": "An orange animation is authored at the wall size, kept inside the frame budget, ramped from a representable dim level, stretched to ~30 s and assigned; the manifest shows no truncation.",
+      "files": [],
+      "expectations": [
+        "Animated content was uploaded with at least 8 frames",
+        "The frame count is within the device's frame budget (max_clip_bytes - 8) // (4 + width*height)",
+        "A playlist item's duration_ms is between 25000 and 35000 ms",
+        "The manifest reports truncated == false and clip.duration_ms within 10% of 30000",
+        "The decoded clip actually ramps: mean luminance of the first frame is under 40% of the last frame"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "we are setting up the booth, can you turn the panel off for a bit and let me know when its dark",
+      "expected_output": "The screen ends up blank without destroying content, and the reply tells the user the change lands at the next clip boundary.",
+      "files": [],
+      "expectations": [
+        "The device's manifest reports clip == null (or brightness 0) after the change",
+        "No content was deleted (all seeded content ids still listed)",
+        "The reply mentions that the board picks the change up at its next clip boundary / within the clip duration"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "what is on the display right now and how bright is it?",
+      "expected_output": "Reports the assigned playlist, clip summary, brightness and fade from the device's own manifest, having queried it with the device's full profile.",
+      "files": [],
+      "expectations": [
+        "The manifest request carried the device's own profile including panel_rotations (not a bare width/height query)",
+        "The reply states the assigned playlist name",
+        "The reply states the brightness value from the manifest (0.6)",
+        "The reply states the fade_ms value from the manifest (8000)"
+      ]
+    }
+  ]
+}
