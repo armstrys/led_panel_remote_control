@@ -41,7 +41,7 @@ budget = (max_clip_bytes - 8) // (4 + width * height)
 - **Animated**: an animated GIF (each frame's delay becomes its duration, clamped to ≥20 ms), or a zip of PNG frames named with zero-padded numbers of one common width — `frame_00.png`, `frame_01.png`, … . Non-padded names or mixed widths are rejected with a 400.
 - **Text**: threshold to hard 1-bit pixels. The pipeline dithers (Bayer 8×8 after gamma 2.6), so antialiased edges turn into speckle. Keep glyphs ≥ 12 px tall at 64×64.
 - **Dim scenes**: anything under about 33% of full scale quantizes to black in RGB332 after gamma. A "sunrise" ramp must start near 0.33, not 0 — and a linear ramp in the encoded value looks even (measured 1.4× min/max step) while an ease-in looks jumpy (4.6×).
-- **Timing**: a playlist item's `duration_ms` is the *total* hold; the server scales the content's per-frame durations proportionally (≥10 ms per frame). Omit it to keep the content's own timing. Stretching is how a 24-frame clip becomes a 30-second sunrise.
+- **Timing**: a playlist item's `duration_ms` is the *total* hold; the server scales the content's per-frame durations proportionally (≥10 ms per frame). Omit it to keep the content's own timing. Stretching is how a 24-frame clip becomes a 30-second sunrise. A single-frame clip loops on its own, so one image with the default 1 s hold already stays on the wall until it is reassigned — set a long `duration_ms` only when you also want the loop period long.
 
 `references/making-images.md` has the pixel pipeline in detail, plus the repo's generators (`tools/testcard.py`, `tools/demo.py`) if you are working inside the project.
 
@@ -82,12 +82,12 @@ To check actual pixels, download `clip.url`, unpack the `.zclip` (header layout 
 ## 6. Brightness, fades, and blanking
 
 - **Brightness and fade** go in the same assign call: `{"brightness":0.6,"fade_ms":8000}`. `brightness` is 0.0–1.0, `fade_ms` how long the board takes to reach it. Because the board boots dark for the first manifest it sees, `fade_ms` doubles as a wake-up ramp. Both are partial updates — omit a field and it stays put.
-- **Blank the wall**: delete the playlist the device is assigned (`DELETE /api/v1/playlists/{name}`) — resolution then yields `clip: null`. For a dark screen at low brightness prefer a black image over brightness 0, which the driver treats as "display off" and cannot fade out of.
+- **Blank the wall**: delete the playlist the device is assigned (`DELETE /api/v1/playlists/{name}`) — resolution then yields `clip: null`. Assigning a playlist containing a solid black image also works and is easier to undo; setting `brightness: 0` works too but the driver treats 0 as "display off" and will not fade back out of it. Whichever you pick, say when it takes effect (see the latency note) — do not tell the user the board has already switched, because it only polls at clip boundaries.
 - **Delete content** only when it is unused; `DELETE /api/v1/content/{id}` answers 409 while a playlist still references it unless you pass `?force=true` (the playlist then skips that item at render time).
 
 ## 7. Things that surprise people
 
-- **Latency is bounded by the clip, not the poll interval.** The board polls at clip loop boundaries, so a change lands within clip duration + ~2 s. A 30-second sunrise can take 30 seconds to show a new assignment. Keep clips short when the user expects quick changes, and tell them what to expect.
+- **Latency is bounded by the clip, not the poll interval.** Always tell the user when a change will appear, and never claim the board has already switched unless you waited past its next boundary.  The board polls at clip loop boundaries, so a change lands within clip duration + ~2 s. A 30-second sunrise can take 30 seconds to show a new assignment. Keep clips short when the user expects quick changes, and tell them what to expect.
 - **Errors are always `{"detail": "<string>"}`** — 400 validation, 401 missing token, 403 wrong scope, 404 unknown, 409 referenced content, 413 too large / storage full, 422 schema. Surface the string; don't guess the cause.
 - **Tokens**: `PUBLISH_TOKEN` writes and can also read manifests and assets; the board's device token is read-only. Never put the device token in a playlist or asset URL — send it as a header.
 - **Devices register themselves** on their first poll, so a brand-new device shows up in `/api/v1/devices` only after it has connected once.
