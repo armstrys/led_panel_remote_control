@@ -18,10 +18,19 @@ def split_url(url):
     return host, int(port or 80)
 
 
+def _address(pool, host, port):
+    """First IPv4 address for host: a hostname may resolve to IPv6 first."""
+    infos = pool.getaddrinfo(host, port)
+    for info in infos:
+        if info[0] == pool.AF_INET:
+            return info[4]
+    return infos[0][4]
+
+
 def _open(pool, host, port, path, headers, timeout):
     sock = pool.socket(pool.AF_INET, pool.SOCK_STREAM)
     sock.settimeout(timeout)
-    sock.connect(pool.getaddrinfo(host, port)[0][4])
+    sock.connect(_address(pool, host, port))
     lines = [
         "GET %s HTTP/1.1" % path,
         "Host: %s" % host,
