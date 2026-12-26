@@ -1,0 +1,25 @@
+{
+  "skill_name": "led-panel-publish",
+  "evals": [
+    {
+      "id": 0,
+      "prompt": "can you put this image on the wall? its at /tmp/score.png, final score 3-2. and leave it there all evening, dont scroll it away",
+      "expected_output": "Finds SERVER_URL/PUBLISH_TOKEN, reads GET /api/v1/devices, notices the wall is 64x64 and the image may need to match, uploads via POST /api/v1/content, creates a playlist with ONE item whose duration_ms is long (e.g. minutes), assigns device:{id}, then verifies via the manifest (frame_count 1, no truncation). Does not invent a device id."
+    },
+    {
+      "id": 1,
+      "prompt": "make the display do a slow sunrise that takes about 30 seconds to come up to full brightness, then stay bright",
+      "expected_output": "Builds an orange sun animation at the wall's size, keeps the frame count inside the frame budget (31 frames at 64x64) and starts the ramp near 0.33 rather than 0, uploads it (zip of zero-padded PNGs or GIF), stretches it with duration_ms ~30000, assigns it, and verifies truncated is false."
+    },
+    {
+      "id": 2,
+      "prompt": "we are setting up the booth, can you turn the panel off for a bit and let me know when its dark",
+      "expected_output": "Blanks the wall by deleting or emptying the assigned playlist (manifest clip null) rather than setting brightness 0; explains that the board picks the change up at its next clip boundary and that a dark screen can take up to the clip duration."
+    },
+    {
+      "id": 3,
+      "prompt": "what is on the display right now and how bright is it?",
+      "expected_output": "Uses GET /api/v1/devices plus a manifest request built from that device's full profile (width/height/rotation/mirror/panel_*) to report the assigned playlist, clip frame_count/duration_ms/truncated, brightness and fade_ms, and whether the device has polled recently (last_seen)."
+    }
+  ]
+}

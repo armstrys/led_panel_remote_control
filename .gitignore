@@ -5,3 +5,4 @@ server/.venv/
 data/
 *.egg-info/
 .DS_Store
+skills/*-workspace/iteration-*/

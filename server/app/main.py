@@ -147,7 +147,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="mirror must be 0 or 1")
         profile = _profile(width, height, rotation, mirror, panel_width, panel_height, panel_rotations)
         budget = min(max_clip_bytes or settings.max_clip_bytes, settings.max_clip_bytes)
-        store.upsert_device(device_id, width, height, rotation, mirror, budget)
+        store.upsert_device(device_id, profile, budget)
         body = manifest.build(store, settings, device_id, profile, budget)
         etag = f'"{body["version"]}"'
         if if_none_match and _strip_etag(if_none_match) == body["version"]:

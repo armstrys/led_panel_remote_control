@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS assignments(
 );
 CREATE TABLE IF NOT EXISTS devices(
     id TEXT PRIMARY KEY, width INTEGER, height INTEGER, rotation INTEGER,
-    mirror INTEGER, max_clip_bytes INTEGER, last_seen TEXT
+    mirror INTEGER, max_clip_bytes INTEGER, last_seen TEXT,
+    panel_width INTEGER, panel_height INTEGER, panel_rotations TEXT
 );
 CREATE TABLE IF NOT EXISTS variants(
     key TEXT PRIMARY KEY, blob_hash TEXT NOT NULL, meta TEXT NOT NULL,
@@ -46,10 +47,16 @@ class Store:
         self.s.blobs_dir.mkdir(parents=True, exist_ok=True)
         with self._db() as con:
             con.executescript(SCHEMA)
-            try:  # db created before fade_ms existed
-                con.execute("ALTER TABLE assignments ADD COLUMN fade_ms INTEGER")
-            except sqlite3.OperationalError:
-                pass
+            for statement in (  # columns added after these tables were first created
+                "ALTER TABLE assignments ADD COLUMN fade_ms INTEGER",
+                "ALTER TABLE devices ADD COLUMN panel_width INTEGER",
+                "ALTER TABLE devices ADD COLUMN panel_height INTEGER",
+                "ALTER TABLE devices ADD COLUMN panel_rotations TEXT",
+            ):
+                try:
+                    con.execute(statement)
+                except sqlite3.OperationalError:
+                    pass
 
     @contextmanager
     def _db(self):
@@ -206,17 +213,29 @@ class Store:
 
     # ---- devices ----
 
-    def upsert_device(
-        self, device_id: str, width: int, height: int, rotation: int, mirror: int, max_clip_bytes: int
-    ) -> None:
+    def upsert_device(self, device_id: str, profile, max_clip_bytes: int) -> None:
         with self._db() as con:
             con.execute(
-                "INSERT INTO devices(id, width, height, rotation, mirror, max_clip_bytes, last_seen)"
-                " VALUES (?,?,?,?,?,?,?)"
+                "INSERT INTO devices(id, width, height, rotation, mirror, max_clip_bytes,"
+                " last_seen, panel_width, panel_height, panel_rotations)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)"
                 " ON CONFLICT(id) DO UPDATE SET width=excluded.width, height=excluded.height,"
                 " rotation=excluded.rotation, mirror=excluded.mirror,"
-                " max_clip_bytes=excluded.max_clip_bytes, last_seen=excluded.last_seen",
-                (device_id, width, height, rotation, mirror, max_clip_bytes, now_iso()),
+                " max_clip_bytes=excluded.max_clip_bytes, last_seen=excluded.last_seen,"
+                " panel_width=excluded.panel_width, panel_height=excluded.panel_height,"
+                " panel_rotations=excluded.panel_rotations",
+                (
+                    device_id,
+                    profile.width,
+                    profile.height,
+                    profile.rotation,
+                    1 if profile.mirror else 0,
+                    max_clip_bytes,
+                    now_iso(),
+                    profile.panel_width or None,
+                    profile.panel_height or None,
+                    ",".join(str(r) for r in profile.panel_rotations) or None,
+                ),
             )
 
     def list_devices(self) -> list[dict]:
@@ -234,6 +253,9 @@ class Store:
                     "rotation": r["rotation"],
                     "mirror": bool(r["mirror"]),
                     "max_clip_bytes": r["max_clip_bytes"],
+                    "panel_width": r["panel_width"],
+                    "panel_height": r["panel_height"],
+                    "panel_rotations": r["panel_rotations"],
                     "last_seen": r["last_seen"],
                     "assignment": override.get("playlist") or default.get("playlist"),
                 }

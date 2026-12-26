@@ -1,0 +1,138 @@
+# led_panel_remote_control — API reference
+
+Base path `/api/v1`. JSON everywhere except asset downloads. Auth is
+`Authorization: Bearer <token>`: `DEVICE_TOKEN` is read-only (manifest, assets),
+`PUBLISH_TOKEN` writes and is also accepted on the read endpoints.
+
+Every error body is `{"detail": "<one string>"}`.
+
+## Geometry vocabulary
+
+| Term | Meaning |
+|---|---|
+| panel | one HUB75 matrix, `panel_width` × `panel_height` (e.g. 64×32) |
+| wall / physical buffer | the grid of panels: `width` = panel_width × panels_across, `height` = panel_height × panels_down |
+| chain order | panel 1 = the one with the controller plugged in, then cable order, filling the wall left→right then top→bottom |
+| logical canvas | what you author in: the wall, or turned on its side when `rotation` is 90/270 |
+| display `rotation` / `mirror` | how the whole wall sits vs the authored canvas (0/90/180/270 clockwise, mirror = horizontal flip) |
+| `panel_rotations` | per panel in chain order, `0` or `180` — the flip that undoes an upside-down mounting, e.g. `"180,0"` |
+
+Rendering order (all server-side): logical canvas → fit source (letterbox,
+nearest-neighbour unless exact match) → rotate → mirror → slice into panels and
+apply `panel_rotations` → gamma 2.6 → Bayer 8×8 dither → RGB332 → `.zclip`.
+
+## Device (read scope)
+
+### `GET /api/v1/device/{device_id}/manifest`
+
+Query: `width`, `height` (1–255), `rotation` (0/90/180/270), `mirror` (0/1),
+`max_clip_bytes` (optional, clamped to the server's `MAX_CLIP_BYTES`),
+`panel_width`, `panel_height` (optional, must divide the buffer evenly),
+`panel_rotations` (optional comma list of 0/180, one per panel).
+
+Header: `If-None-Match: "<version>"`.
+
+`200`:
+
+```json
+{
+  "version": "9f3c…",
+  "poll_interval_ms": 2000,
+  "brightness": 0.75,
+  "fade_ms": 30000,
+  "truncated": false,
+  "clip": {
+    "hash": "ab12…",
+    "url": "/api/v1/assets/ab12….zclip",
+    "frame_count": 12,
+    "duration_ms": 1200
+  }
+}
+```
+
+- `version` hashes the resolved manifest (clip hash, brightness, fade_ms,
+  poll_interval_ms, truncated). The `ETag` header is the quoted form; the server
+  strips quotes from `If-None-Match`. `304 Not Modified` when it matches.
+- `clip` may be `null` → display black.
+- `truncated: true` → frames were dropped to fit `max_clip_bytes`.
+- The poll also registers the device and refreshes its stored profile and
+  `last_seen`.
+
+### `GET /api/v1/assets/{hash}.zclip`
+
+Raw clip bytes, `Cache-Control: immutable`. `hash` is the sha256 of the rendered
+bytes, so identical renders share one blob.
+
+`.zclip` (little-endian):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | magic `b"ZC"` |
+| 2 | 1 | version = 1 |
+| 3 | 1 | pixel_format = 0 (RGB332) |
+| 4 | 1 | width (uint8) |
+| 5 | 1 | height (uint8) |
+| 6 | 2 | frame_count (uint16) |
+| 8 | 4 × N | frame_durations_ms (uint32 each) |
+| 8 + 4N | N × W × H | RGB332 pixel data, row-major |
+
+RGB332 index = `rrrgggbb`; palette entry = `(round(rrr*255/7),
+round(ggg*255/7), round(bb*255/3))`.
+
+## Publisher (write scope)
+
+### `POST /api/v1/content`
+
+Multipart: `file` (PNG, animated GIF, or a zip of PNG frames) + optional text
+`name` (defaults to the filename). Zip entries must be `…NN.png` with one common
+zero-padded width of at least 2 digits, same pixel size. Response `201`:
+`{id, name, frame_count, created_at}`. Limits: upload ≤ 10 MB, zip ≤ 500 entries,
+≤ 50 MB extracted.
+
+### `GET /api/v1/content` · `GET /api/v1/content/{id}` · `DELETE /api/v1/content/{id}`
+
+`DELETE` → 409 while a playlist references the content, unless `?force=true`
+(the item is then skipped at render time).
+
+### `PUT /api/v1/playlists/{name}`
+
+```json
+{ "items": [ { "content_id": "abc", "duration_ms": 1000 } ] }
+```
+
+`duration_ms` = total hold for that item, scaled proportionally across the
+item's frames (min 10 ms each, leftover ms folded into the last frame). Omitted
+→ the content's own timing. Flattening happens at render time, so the frame
+budget is not checked here. Non-empty `items`, existing content ids, positive
+durations.
+
+### `GET /api/v1/playlists` · `DELETE /api/v1/playlists/{name}`
+
+### `PUT /api/v1/assign/{target}`
+
+`target` is `device:{id}` or `default`. Body — all fields optional, omitted ones
+are unchanged:
+
+```json
+{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000 }
+```
+
+Resolution: `device:{id}` → `default` → `clip: null`. Brightness resolves
+device override → default assignment → `BRIGHTNESS` env (1.0); fade likewise via
+`FADE_MS` (0).
+
+### `GET /api/v1/devices`
+
+Registered devices with `id`, `width`, `height`, `rotation`, `mirror`,
+`max_clip_bytes`, `panel_width`, `panel_height`, `panel_rotations`, `last_seen`
+and resolved `assignment`.
+
+### `GET /healthz`
+
+Unauthenticated `{"status":"ok"}`.
+
+## Server env
+
+`PORT`, `DATA_DIR`, `PUBLISH_TOKEN`, `DEVICE_TOKEN`, `MAX_CLIP_BYTES` (131072),
+`DEVICE_MAX_AGE_DAYS` (30), `MAX_STORAGE_BYTES` (512 MB), `BRIGHTNESS` (1.0),
+`FADE_MS` (0), `POLL_INTERVAL_MS` (2000).

@@ -100,6 +100,15 @@ def test_brightness_fade_is_per_device_and_moves_the_etag(client):
     assert bad.status_code == 422
 
 
+def test_devices_expose_the_profile_needed_to_verify_a_manifest(client):
+    wall = {"width": 64, "height": 64, "rotation": 0, "mirror": 0,
+            "panel_width": 64, "panel_height": 32, "panel_rotations": "180,0"}
+    assert client.get(MANIFEST, params=wall, headers=DEV).status_code == 200
+    device = client.get("/api/v1/devices", headers=PUB).json()[0]
+    assert (device["width"], device["height"], device["panel_width"],
+            device["panel_height"], device["panel_rotations"]) == (64, 64, 64, 32, "180,0")
+
+
 def test_no_assignment_means_null_clip(client):
     body = client.get(MANIFEST, params=GEOM, headers=DEV).json()
     assert body["clip"] is None and body["truncated"] is False
