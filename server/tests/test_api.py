@@ -100,6 +100,51 @@ def test_brightness_fade_is_per_device_and_moves_the_etag(client):
     assert bad.status_code == 422
 
 
+def test_multiple_publish_keys_and_device_allow_list(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.main import create_app
+
+    settings = Settings(
+        data_dir=tmp_path,
+        device_token="dev-token",
+        publish_token="house-key",
+        publish_tokens=("agent-key", "laptop-key"),
+        allowed_devices=("probe",),
+    )
+    client = TestClient(create_app(settings))
+
+    # every publish key works; the device key still cannot publish
+    for key in ("house-key", "agent-key", "laptop-key"):
+        r = client.get("/api/v1/devices", headers={"Authorization": f"Bearer {key}"})
+        assert r.status_code == 200, key
+    assert client.post(
+        "/api/v1/content",
+        headers={"Authorization": "Bearer dev-token"},
+        files={"file": ("a.png", png(rgb(64, 32)))},
+    ).status_code == 403
+    assert client.get(
+        "/api/v1/devices", headers={"Authorization": "Bearer not-a-key"}
+    ).status_code == 403
+
+    # only listed device ids may poll, and rejects are not registered
+    ok = client.get(MANIFEST.replace("scoreboard-1", "probe"), params=GEOM, headers=DEV)
+    blocked = client.get(MANIFEST.replace("scoreboard-1", "rogue"), params=GEOM, headers=DEV)
+    assert ok.status_code == 200
+    assert blocked.status_code == 403 and "ALLOWED_DEVICES" in blocked.json()["detail"]
+    house = {"Authorization": "Bearer house-key"}
+    ids = [d["id"] for d in client.get("/api/v1/devices", headers=house).json()]
+    assert ids == ["probe"]
+
+    # an empty allow list means "any device", as before
+    open_settings = Settings(
+        data_dir=tmp_path / "open", device_token="dev-token", publish_token="house-key"
+    )
+    open_client = TestClient(create_app(open_settings))
+    assert open_client.get(MANIFEST.replace("scoreboard-1", "anything"), params=GEOM, headers=DEV).status_code == 200
+
+
 def test_devices_expose_the_profile_needed_to_verify_a_manifest(client):
     wall = {"width": 64, "height": 64, "rotation": 0, "mirror": 0,
             "panel_width": 64, "panel_height": 32, "panel_rotations": "180,0"}

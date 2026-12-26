@@ -161,8 +161,16 @@ Base path `/api/v1`. JSON except assets.
 `Authorization: Bearer <token>`. Two scopes:
 
 - **Device token** (`DEVICE_TOKEN`): read-only — manifest and assets.
-- **Publisher token** (`PUBLISH_TOKEN`): write — content, playlists, assignments.
-  It is also accepted anywhere the device token is.
+- **Publisher keys**: write — content, playlists, assignments — and accepted
+  anywhere the device token is. `PUBLISH_TOKEN` holds one key;
+  `PUBLISH_TOKENS` (comma separated) adds more, so each publisher or agent can
+  have its own key and be revoked on its own. Both may be set together.
+- **Device allow list** (`ALLOWED_DEVICES`, comma separated, optional): when
+  set, only those device ids may poll or register; any other id is `403` and is
+  not added to the registry. Unset means any id may register, as before.
+
+Keys are compared with a constant-time comparison, and the server refuses to
+start without `DEVICE_TOKEN` and at least one publisher key.
 
 ### Errors
 
@@ -173,7 +181,7 @@ list — so any client can surface it verbatim:
 |---|---|
 | 400 | validation the schema cannot express (unknown content id, bad rotation, non-zero-padded zip) |
 | 401 | missing or malformed `Authorization` header |
-| 403 | token lacks the required scope |
+| 403 | token lacks the required scope, or device id is not in `ALLOWED_DEVICES` |
 | 404 | unknown content, playlist, asset, or device route |
 | 409 | content still referenced by a playlist and `force` was not passed |
 | 413 | upload over 10 MB, or `MAX_STORAGE_BYTES` reached |
@@ -320,7 +328,8 @@ Registered devices: id, last geometry, tags-free profile, last_seen, assignment.
   blobs first, then reject the upload.
 - Docker: single image, `EXPOSE 8080`, volume `/data`; env `PORT`, `DATA_DIR`,
   `PUBLISH_TOKEN`, `DEVICE_TOKEN`, `MAX_CLIP_BYTES`, `DEVICE_MAX_AGE_DAYS`,
-  `MAX_STORAGE_BYTES`, `BRIGHTNESS`. TLS is out of scope; LAN plaintext HTTP only.
+  `MAX_STORAGE_BYTES`, `BRIGHTNESS`, `FADE_MS`, `PUBLISH_TOKENS`,
+`ALLOWED_DEVICES`. TLS is out of scope; LAN plaintext HTTP only.
 
 ## 6.5 Hardware measurements (2026-12-26, CircuitPython 11.0.1, MatrixPortal S3)
 

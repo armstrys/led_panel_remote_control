@@ -1,8 +1,11 @@
 # led_panel_remote_control — API reference
 
 Base path `/api/v1`. JSON everywhere except asset downloads. Auth is
-`Authorization: Bearer <token>`: `DEVICE_TOKEN` is read-only (manifest, assets),
-`PUBLISH_TOKEN` writes and is also accepted on the read endpoints.
+`Authorization: Bearer <token>`: `DEVICE_TOKEN` is read-only (manifest, assets);
+publisher keys (`PUBLISH_TOKEN`, or several via `PUBLISH_TOKENS`) write and are
+also accepted on the read endpoints. When the server sets `ALLOWED_DEVICES`, a
+device id outside that list gets `403` from the manifest endpoint and is not
+registered.
 
 Every error body is `{"detail": "<one string>"}`.
 

@@ -63,15 +63,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=401, detail="missing bearer token")
         return authorization.split(None, 1)[1].strip()
 
+    def _is_publish(token: str) -> bool:
+        return any(hmac.compare_digest(token, key) for key in settings.all_publish_tokens)
+
     def require_device(token: str = Depends(_token)) -> None:
-        if not (
-            hmac.compare_digest(token, settings.device_token)
-            or hmac.compare_digest(token, settings.publish_token)
-        ):
+        if not (hmac.compare_digest(token, settings.device_token) or _is_publish(token)):
             raise HTTPException(status_code=403, detail="token lacks device scope")
 
     def require_publish(token: str = Depends(_token)) -> None:
-        if not hmac.compare_digest(token, settings.publish_token):
+        if not _is_publish(token):
             raise HTTPException(status_code=403, detail="token lacks publish scope")
 
     def _ensure_storage() -> None:
@@ -141,6 +141,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_clip_bytes: int | None = Query(default=None, ge=12),
         if_none_match: str | None = Header(default=None, alias="If-None-Match"),
     ):
+        if settings.allowed_devices and device_id not in settings.allowed_devices:
+            # Keeps unknown or fat-fingered boards from registering themselves.
+            raise HTTPException(
+                status_code=403,
+                detail=f"device {device_id} is not in ALLOWED_DEVICES",
+            )
         if rotation not in (0, 90, 180, 270):
             raise HTTPException(status_code=400, detail="rotation must be 0, 90, 180 or 270")
         if mirror not in (0, 1):

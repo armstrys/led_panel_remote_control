@@ -37,9 +37,18 @@ docker run -p 8080:8080 -v /srv/led:/data \
     -e PUBLISH_TOKEN=pub -e DEVICE_TOKEN=dev led-panel-server
 ```
 
-Env: `PORT`, `DATA_DIR`, `PUBLISH_TOKEN`, `DEVICE_TOKEN`, `MAX_CLIP_BYTES`
-(131072), `DEVICE_MAX_AGE_DAYS` (30), `MAX_STORAGE_BYTES` (512 MB),
-`BRIGHTNESS` (1.0), `FADE_MS` (0), `POLL_INTERVAL_MS` (2000).
+Env: `PORT`, `DATA_DIR`, `DEVICE_TOKEN`, `PUBLISH_TOKEN` (or `PUBLISH_TOKENS`,
+comma separated, one key per publisher/agent — revoke individually),
+`ALLOWED_DEVICES` (optional comma list; when set, only those device ids may poll
+or register), `MAX_CLIP_BYTES` (131072), `DEVICE_MAX_AGE_DAYS` (30),
+`MAX_STORAGE_BYTES` (512 MB), `BRIGHTNESS` (1.0), `FADE_MS` (0),
+`POLL_INTERVAL_MS` (2000). TLS is out of scope: LAN plaintext HTTP.
+
+```sh
+# a house key for you, a separate key for an agent, and only the known boards
+DEVICE_TOKEN=... PUBLISH_TOKEN=house-key PUBLISH_TOKENS=agent-key \
+  ALLOWED_DEVICES=scoreboard-1,wall-a uv run uvicorn app.main:create_app --factory
+```
 
 ## Publish (any language, any machine)
 
