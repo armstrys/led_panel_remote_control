@@ -109,28 +109,6 @@ uv run python ../tools/wake_preview.py --playlist demo-hello --fade-ms 30000 \
     --out ../previews/wake.gif     # plays the whole fade in 2 s
 ```
 
-## Moving a board to another server (remote config)
-
-The board's own address book is `settings.toml` (`SERVER_URL`, `DEVICE_ID`,
-`DEVICE_TOKEN`, geometry), which needs USB to edit. To move it without touching
-it, have the *current* server tell it where to go:
-
-```sh
-curl -s -X PUT localhost:8080/api/v1/assign/device:scoreboard-1 \
-  -H "Authorization: Bearer $PUBLISH_TOKEN" -H 'content-type: application/json' \
-  -d '{"server_url":"http://otherbox:8080"}'
-```
-
-At its next poll the board switches host, re-reads the manifest there, and keeps
-playing its current clip until the new server answers. The new URL is saved in
-`microcontroller.nvm` when the board has any, so it survives a reboot (without
-NVM it lasts until the next restart and the board falls back to `settings.toml`).
-The new server needs the same `DEVICE_TOKEN` and the device's geometry — it
-auto-registers on first poll, with the profile the board reports.
-
-Everything else about a board is already server-side and needs no USB:
-playlist and clip, `brightness`, `fade_ms`, `poll_interval_ms` (global env).
-
 ## Deploy the client
 
 ```sh

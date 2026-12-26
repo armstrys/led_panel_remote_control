@@ -82,7 +82,7 @@ def render_clip(
 
 def resolve(
     store: Store, settings: Settings, device_id: str
-) -> tuple[str | None, float, int, str | None]:
+) -> tuple[str | None, float, int]:
     device_override = store.get_assignment(f"device:{device_id}") or {}
     default = store.get_assignment("default") or {}
     playlist = device_override.get("playlist") or default.get("playlist")
@@ -92,8 +92,7 @@ def resolve(
         if value is None:
             value = default.get(key)
         values.append(fallback if value is None else value)
-    server_url = device_override.get("server_url") or default.get("server_url")
-    return playlist, float(values[0]), int(values[1]), server_url
+    return playlist, float(values[0]), int(values[1])
 
 
 def build(
@@ -103,7 +102,7 @@ def build(
     profile: render.Profile,
     max_clip_bytes: int,
 ) -> dict:
-    playlist, brightness, fade_ms, server_url = resolve(store, settings, device_id)
+    playlist, brightness, fade_ms = resolve(store, settings, device_id)
     clip, truncated = (None, False)
     if playlist:
         clip, truncated = render_clip(store, playlist, profile, max_clip_bytes)
@@ -111,7 +110,6 @@ def build(
         "poll_interval_ms": settings.poll_interval_ms,
         "brightness": brightness,
         "fade_ms": fade_ms,
-        "server_url": server_url,
         "truncated": truncated,
         "clip": clip,
     }

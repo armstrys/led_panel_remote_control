@@ -164,35 +164,6 @@ def test_bare_manifest_poll_does_not_wipe_the_panel_profile(client):
     assert (device["panel_width"], device["panel_height"], device["panel_rotations"]) == (64, 32, "180,0")
 
 
-def test_server_url_handoff_is_per_device_and_validated(client):
-    content_id = upload(client, png(rgb(64, 32, marks=[(0, 0)]))).json()["id"]
-    client.put("/api/v1/playlists/scores", json={"items": [{"content_id": content_id}]}, headers=PUB)
-    client.put("/api/v1/assign/device:wall-c", json={"playlist": "scores"}, headers=PUB)
-    url = MANIFEST.replace("scoreboard-1", "wall-c")
-    first = client.get(url, params=GEOM, headers=DEV).json()
-    assert first["server_url"] is None
-
-    put = client.put(
-        "/api/v1/assign/device:wall-c",
-        json={"server_url": "http://newbox.local:8080"},
-        headers=PUB,
-    )
-    assert put.json()["server_url"] == "http://newbox.local:8080"
-    second = client.get(url, params=GEOM, headers=DEV).json()
-    assert second["server_url"] == "http://newbox.local:8080"
-    assert second["version"] != first["version"]
-
-    # a later partial update (brightness only) must not drop the handoff
-    client.put("/api/v1/assign/device:wall-c", json={"brightness": 0.5}, headers=PUB)
-    third = client.get(url, params=GEOM, headers=DEV).json()
-    assert third["server_url"] == "http://newbox.local:8080"
-
-    bad = client.put(
-        "/api/v1/assign/device:wall-c", json={"server_url": "newbox.local"}, headers=PUB
-    )
-    assert bad.status_code == 400
-
-
 def test_no_assignment_means_null_clip(client):
     body = client.get(MANIFEST, params=GEOM, headers=DEV).json()
     assert body["clip"] is None and body["truncated"] is False
