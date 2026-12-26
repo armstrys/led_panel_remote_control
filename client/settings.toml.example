@@ -1,0 +1,13 @@
+CIRCUITPY_WIFI_SSID = "your-ssid"
+CIRCUITPY_WIFI_PASSWORD = "your-password"
+SERVER_URL = "http://ledbox.local:8080"   # LAN plaintext HTTP
+DEVICE_ID = "scoreboard-1"
+DEVICE_TOKEN = "same-as-server-DEVICE_TOKEN"
+PANEL_WIDTH = 64        # one panel's pixels
+PANEL_HEIGHT = 32
+PANELS_ACROSS = 1       # wall = PANELS_ACROSS x PANELS_DOWN panels
+PANELS_DOWN = 1
+PANEL_ROTATIONS = ""    # per panel, chain order: "180,0" = panel 1 upside down
+ROTATION = 0            # how the whole wall is turned: 0/90/180/270 clockwise
+MIRROR = false          # whole-wall horizontal flip; both rendered server-side
+MAX_CLIP_BYTES = 131072   # frame-buffer budget, sent as max_clip_bytes

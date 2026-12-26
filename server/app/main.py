@@ -1,0 +1,280 @@
+import hashlib
+import hmac
+import json
+import re
+import secrets
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
+
+from . import ingest, manifest, render
+from .config import Settings
+from .store import Store
+
+_HASH = re.compile(r"[0-9a-f]{64}")
+
+
+class PlaylistItem(BaseModel):
+    content_id: str
+    duration_ms: int | None = Field(default=None, gt=0)
+
+
+class PlaylistBody(BaseModel):
+    items: list[PlaylistItem] = Field(min_length=1)
+
+
+class AssignBody(BaseModel):
+    playlist: str | None = None
+    brightness: float | None = Field(default=None, ge=0.0, le=1.0)
+    fade_ms: int | None = Field(default=None, ge=0, le=3_600_000)
+
+
+def _strip_etag(value: str) -> str:
+    value = value.strip()
+    if value.startswith("W/"):
+        value = value[2:].strip()
+    return value.strip('"').strip()
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    settings.validate()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    store = Store(settings)
+    store.gc()
+
+    app = FastAPI(title="LED Panel Server", version="0.1.0")
+    app.state.settings = settings
+    app.state.store = store
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request, exc):
+        # One string, not FastAPI's list of dicts: agents parse this.
+        detail = "; ".join(
+            f"{'.'.join(str(p) for p in e.get('loc', []))}: {e.get('msg')}"
+            for e in exc.errors()
+        )
+        return JSONResponse(status_code=422, content={"detail": detail})
+
+    def _token(authorization: str | None = Header(default=None)) -> str:
+        if not authorization or not authorization.lower().startswith("bearer "):
+            raise HTTPException(status_code=401, detail="missing bearer token")
+        return authorization.split(None, 1)[1].strip()
+
+    def require_device(token: str = Depends(_token)) -> None:
+        if not (
+            hmac.compare_digest(token, settings.device_token)
+            or hmac.compare_digest(token, settings.publish_token)
+        ):
+            raise HTTPException(status_code=403, detail="token lacks device scope")
+
+    def require_publish(token: str = Depends(_token)) -> None:
+        if not hmac.compare_digest(token, settings.publish_token):
+            raise HTTPException(status_code=403, detail="token lacks publish scope")
+
+    def _ensure_storage() -> None:
+        if not store.storage_full():
+            return
+        store.gc()
+        if store.storage_full():
+            raise HTTPException(
+                status_code=413,
+                detail=f"storage limit {settings.max_storage_bytes} bytes reached",
+            )
+
+    def _profile(width, height, rotation, mirror, panel_width, panel_height, panel_rotations):
+        if (panel_width is None) != (panel_height is None):
+            raise HTTPException(
+                status_code=400,
+                detail="panel_width and panel_height must be given together",
+            )
+        if panel_width is None:
+            if panel_rotations:
+                raise HTTPException(
+                    status_code=400, detail="panel_rotations requires panel_width/panel_height"
+                )
+            return render.Profile(width, height, rotation, bool(mirror))
+        if width % panel_width or height % panel_height:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{width}x{height} is not a whole number of {panel_width}x{panel_height} panels",
+            )
+        count = (width // panel_width) * (height // panel_height)
+        if panel_rotations is None:
+            values = (0,) * count
+        else:
+            try:
+                values = tuple(int(v) for v in panel_rotations.split(",") if v != "")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="panel_rotations must be 0 or 180 values")
+            if len(values) != count:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"panel_rotations needs {count} entries for {count} panels, got {len(values)}",
+                )
+            if any(v not in (0, 180) for v in values):
+                raise HTTPException(status_code=400, detail="panel_rotations values must be 0 or 180")
+        return render.Profile(
+            width, height, rotation, bool(mirror), panel_width, panel_height, values
+        )
+
+    # ---- health ----
+
+    @app.get("/healthz")
+    def healthz():
+        return {"status": "ok"}
+
+    # ---- device ----
+
+    @app.get("/api/v1/device/{device_id}/manifest", dependencies=[Depends(require_device)])
+    def get_manifest(
+        device_id: str,
+        width: int = Query(ge=1, le=255),
+        height: int = Query(ge=1, le=255),
+        rotation: int = Query(default=0),
+        mirror: int = Query(default=0),
+        panel_width: int | None = Query(default=None, ge=1, le=255),
+        panel_height: int | None = Query(default=None, ge=1, le=255),
+        panel_rotations: str | None = Query(default=None),
+        max_clip_bytes: int | None = Query(default=None, ge=12),
+        if_none_match: str | None = Header(default=None, alias="If-None-Match"),
+    ):
+        if rotation not in (0, 90, 180, 270):
+            raise HTTPException(status_code=400, detail="rotation must be 0, 90, 180 or 270")
+        if mirror not in (0, 1):
+            raise HTTPException(status_code=400, detail="mirror must be 0 or 1")
+        profile = _profile(width, height, rotation, mirror, panel_width, panel_height, panel_rotations)
+        budget = min(max_clip_bytes or settings.max_clip_bytes, settings.max_clip_bytes)
+        store.upsert_device(device_id, width, height, rotation, mirror, budget)
+        body = manifest.build(store, settings, device_id, profile, budget)
+        etag = f'"{body["version"]}"'
+        if if_none_match and _strip_etag(if_none_match) == body["version"]:
+            return Response(status_code=304, headers={"ETag": etag})
+        return JSONResponse(content=body, headers={"ETag": etag})
+
+    @app.get("/api/v1/assets/{name}", dependencies=[Depends(require_device)])
+    def get_asset(name: str):
+        blob_hash = name[: -len(".zclip")] if name.endswith(".zclip") else ""
+        if not _HASH.fullmatch(blob_hash):
+            raise HTTPException(status_code=404, detail="asset not found")
+        data = store.read_blob(blob_hash)
+        if data is None:
+            raise HTTPException(status_code=404, detail="asset not found")
+        return Response(
+            content=data,
+            media_type="application/octet-stream",
+            headers={"Cache-Control": "immutable"},
+        )
+
+    # ---- publisher: content ----
+
+    @app.post("/api/v1/content", status_code=201, dependencies=[Depends(require_publish)])
+    async def post_content(file: UploadFile = File(...), name: str | None = Form(default=None)):
+        data = await file.read(settings.max_upload_bytes + 1)
+        if len(data) > settings.max_upload_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"upload exceeds {settings.max_upload_bytes} bytes",
+            )
+        try:
+            frames, durations = ingest.decode(
+                data, settings.max_zip_entries, settings.max_extracted_bytes
+            )
+        except ingest.IngestError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        _ensure_storage()
+        content_id = secrets.token_hex(8)
+        source_hash = hashlib.sha256(
+            b"".join(f.tobytes() for f in frames) + json.dumps(durations).encode()
+        ).hexdigest()
+        store.write_frames(content_id, frames)
+        store.put_content(
+            content_id, name or file.filename or content_id, source_hash, durations
+        )
+        store.gc()
+        row = store.get_content(content_id)
+        return {
+            "id": content_id,
+            "name": row["name"],
+            "frame_count": row["frame_count"],
+            "created_at": row["created_at"],
+        }
+
+    @app.get("/api/v1/content", dependencies=[Depends(require_publish)])
+    def list_content():
+        return [
+            {k: c[k] for k in ("id", "name", "frame_count", "created_at")}
+            for c in store.list_content()
+        ]
+
+    @app.get("/api/v1/content/{content_id}", dependencies=[Depends(require_publish)])
+    def get_content(content_id: str):
+        content = store.get_content(content_id)
+        if not content:
+            raise HTTPException(status_code=404, detail="content not found")
+        return {k: content[k] for k in ("id", "name", "frame_count", "created_at")} | {
+            "base_durations_ms": content["base_durations"]
+        }
+
+    @app.delete("/api/v1/content/{content_id}", dependencies=[Depends(require_publish)])
+    def delete_content(content_id: str, force: bool = Query(default=False)):
+        if not store.get_content(content_id):
+            raise HTTPException(status_code=404, detail="content not found")
+        used_by = store.content_in_use(content_id)
+        if used_by and not force:
+            raise HTTPException(
+                status_code=409,
+                detail=f"content is used by playlists: {', '.join(used_by)}; pass force=true",
+            )
+        store.delete_content(content_id)
+        store.gc()
+        return {"deleted": content_id, "orphaned_playlists": used_by if force else []}
+
+    # ---- publisher: playlists ----
+
+    @app.put("/api/v1/playlists/{name}", dependencies=[Depends(require_publish)])
+    def put_playlist(name: str, body: PlaylistBody):
+        for item in body.items:
+            if not store.get_content(item.content_id):
+                raise HTTPException(
+                    status_code=400, detail=f"unknown content_id {item.content_id}"
+                )
+        store.put_playlist(name, [i.model_dump() for i in body.items])
+        store.gc()
+        return {"name": name, "items": len(body.items)}
+
+    @app.get("/api/v1/playlists", dependencies=[Depends(require_publish)])
+    def list_playlists():
+        return [
+            {"name": name, "items": store.get_playlist(name)} for name in store.list_playlists()
+        ]
+
+    @app.delete("/api/v1/playlists/{name}", dependencies=[Depends(require_publish)])
+    def delete_playlist(name: str):
+        if not store.delete_playlist(name):
+            raise HTTPException(status_code=404, detail="playlist not found")
+        store.gc()
+        return {"deleted": name}
+
+    # ---- publisher: assignments and devices ----
+
+    @app.put("/api/v1/assign/{target}", dependencies=[Depends(require_publish)])
+    def put_assign(target: str, body: AssignBody):
+        if target != "default" and not (target.startswith("device:") and len(target) > 7):
+            raise HTTPException(status_code=400, detail="target must be default or device:{id}")
+        if body.playlist is not None and store.get_playlist(body.playlist) is None:
+            raise HTTPException(status_code=400, detail=f"unknown playlist {body.playlist}")
+        result = store.put_assignment(
+            target, body.playlist, body.brightness, body.fade_ms
+        )
+        store.gc()
+        return {"target": target, **result}
+
+    @app.get("/api/v1/devices", dependencies=[Depends(require_publish)])
+    def list_devices():
+        return store.list_devices()
+
+    return app
+

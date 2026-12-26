@@ -1,0 +1,303 @@
+import json
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+from PIL import Image
+
+from .config import Settings
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS content(
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    source_hash TEXT NOT NULL,
+    frame_count INTEGER NOT NULL,
+    base_durations TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS playlists(name TEXT PRIMARY KEY, items TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS assignments(
+    target TEXT PRIMARY KEY, playlist TEXT, brightness REAL, fade_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS devices(
+    id TEXT PRIMARY KEY, width INTEGER, height INTEGER, rotation INTEGER,
+    mirror INTEGER, max_clip_bytes INTEGER, last_seen TEXT
+);
+CREATE TABLE IF NOT EXISTS variants(
+    key TEXT PRIMARY KEY, blob_hash TEXT NOT NULL, meta TEXT NOT NULL,
+    last_used TEXT NOT NULL
+);
+"""
+
+
+def now_iso(offset_days: int = 0) -> str:
+    return (datetime.now(timezone.utc) + timedelta(days=offset_days)).isoformat(
+        timespec="seconds"
+    )
+
+
+class Store:
+    def __init__(self, settings: Settings):
+        self.s = settings
+        self.s.sources_dir.mkdir(parents=True, exist_ok=True)
+        self.s.blobs_dir.mkdir(parents=True, exist_ok=True)
+        with self._db() as con:
+            con.executescript(SCHEMA)
+            try:  # db created before fade_ms existed
+                con.execute("ALTER TABLE assignments ADD COLUMN fade_ms INTEGER")
+            except sqlite3.OperationalError:
+                pass
+
+    @contextmanager
+    def _db(self):
+        con = sqlite3.connect(self.s.db_path)
+        con.row_factory = sqlite3.Row
+        try:
+            yield con
+            con.commit()
+        finally:
+            con.close()
+
+    # ---- content ----
+
+    def source_dir(self, content_id: str):
+        d = self.s.sources_dir / content_id
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def write_frames(self, content_id: str, frames: list[np.ndarray]) -> None:
+        d = self.source_dir(content_id)
+        for i, rgb in enumerate(frames):
+            Image.fromarray(rgb).save(d / f"{i:04d}.png")
+
+    def read_frames(self, content_id: str, frame_count: int) -> list[np.ndarray]:
+        d = self.s.sources_dir / content_id
+        out = []
+        for i in range(frame_count):
+            with Image.open(d / f"{i:04d}.png") as im:
+                out.append(np.asarray(im.convert("RGB"), dtype=np.uint8))
+        return out
+
+    def put_content(self, content_id, name, source_hash, durations) -> None:
+        with self._db() as con:
+            con.execute(
+                "INSERT INTO content(id, name, source_hash, frame_count, base_durations, created_at)"
+                " VALUES (?,?,?,?,?,?)",
+                (
+                    content_id,
+                    name,
+                    source_hash,
+                    len(durations),
+                    json.dumps(durations),
+                    now_iso(),
+                ),
+            )
+
+    def get_content(self, content_id: str) -> dict | None:
+        with self._db() as con:
+            row = con.execute("SELECT * FROM content WHERE id=?", (content_id,)).fetchone()
+        return self._content_row(row) if row else None
+
+    def list_content(self) -> list[dict]:
+        with self._db() as con:
+            rows = con.execute("SELECT * FROM content ORDER BY created_at").fetchall()
+        return [self._content_row(r) for r in rows]
+
+    def delete_content(self, content_id: str) -> None:
+        with self._db() as con:
+            con.execute("DELETE FROM content WHERE id=?", (content_id,))
+            # Stale variant rows keep their blobs alive until GC ages them out (30d).
+        d = self.s.sources_dir / content_id
+        if d.is_dir():
+            for p in d.iterdir():
+                p.unlink()
+            d.rmdir()
+
+    @staticmethod
+    def _content_row(row) -> dict:
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "source_hash": row["source_hash"],
+            "frame_count": row["frame_count"],
+            "base_durations": json.loads(row["base_durations"]),
+            "created_at": row["created_at"],
+        }
+
+    # ---- playlists ----
+
+    def put_playlist(self, name: str, items: list[dict]) -> None:
+        with self._db() as con:
+            con.execute(
+                "INSERT INTO playlists(name, items) VALUES (?,?)"
+                " ON CONFLICT(name) DO UPDATE SET items=excluded.items",
+                (name, json.dumps(items)),
+            )
+
+    def get_playlist(self, name: str) -> list[dict] | None:
+        with self._db() as con:
+            row = con.execute("SELECT items FROM playlists WHERE name=?", (name,)).fetchone()
+        return json.loads(row["items"]) if row else None
+
+    def list_playlists(self) -> list[str]:
+        with self._db() as con:
+            return [r["name"] for r in con.execute("SELECT name FROM playlists ORDER BY name")]
+
+    def delete_playlist(self, name: str) -> bool:
+        with self._db() as con:
+            cur = con.execute("DELETE FROM playlists WHERE name=?", (name,))
+        return cur.rowcount > 0
+
+    def content_in_use(self, content_id: str) -> list[str]:
+        names = []
+        for name in self.list_playlists():
+            for item in self.get_playlist(name) or []:
+                if item.get("content_id") == content_id:
+                    names.append(name)
+                    break
+        return names
+
+    # ---- assignments ----
+
+    def put_assignment(
+        self,
+        target: str,
+        playlist: str | None,
+        brightness: float | None,
+        fade_ms: int | None,
+    ) -> dict:
+        current = self.get_assignment(target) or {}
+        new = {
+            "playlist": current.get("playlist"),
+            "brightness": current.get("brightness"),
+            "fade_ms": current.get("fade_ms"),
+        }
+        if playlist is not None:
+            new["playlist"] = playlist
+        if brightness is not None:
+            new["brightness"] = brightness
+        if fade_ms is not None:
+            new["fade_ms"] = fade_ms
+        with self._db() as con:
+            con.execute(
+                "INSERT INTO assignments(target, playlist, brightness, fade_ms) VALUES (?,?,?,?)"
+                " ON CONFLICT(target) DO UPDATE SET playlist=excluded.playlist,"
+                " brightness=excluded.brightness, fade_ms=excluded.fade_ms",
+                (target, new["playlist"], new["brightness"], new["fade_ms"]),
+            )
+        return new
+
+    def get_assignment(self, target: str) -> dict | None:
+        with self._db() as con:
+            row = con.execute(
+                "SELECT playlist, brightness, fade_ms FROM assignments WHERE target=?",
+                (target,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "playlist": row["playlist"],
+            "brightness": row["brightness"],
+            "fade_ms": row["fade_ms"],
+        }
+
+    # ---- devices ----
+
+    def upsert_device(
+        self, device_id: str, width: int, height: int, rotation: int, mirror: int, max_clip_bytes: int
+    ) -> None:
+        with self._db() as con:
+            con.execute(
+                "INSERT INTO devices(id, width, height, rotation, mirror, max_clip_bytes, last_seen)"
+                " VALUES (?,?,?,?,?,?,?)"
+                " ON CONFLICT(id) DO UPDATE SET width=excluded.width, height=excluded.height,"
+                " rotation=excluded.rotation, mirror=excluded.mirror,"
+                " max_clip_bytes=excluded.max_clip_bytes, last_seen=excluded.last_seen",
+                (device_id, width, height, rotation, mirror, max_clip_bytes, now_iso()),
+            )
+
+    def list_devices(self) -> list[dict]:
+        with self._db() as con:
+            rows = con.execute("SELECT * FROM devices ORDER BY id").fetchall()
+        out = []
+        for r in rows:
+            override = self.get_assignment(f"device:{r['id']}") or {}
+            default = self.get_assignment("default") or {}
+            out.append(
+                {
+                    "id": r["id"],
+                    "width": r["width"],
+                    "height": r["height"],
+                    "rotation": r["rotation"],
+                    "mirror": bool(r["mirror"]),
+                    "max_clip_bytes": r["max_clip_bytes"],
+                    "last_seen": r["last_seen"],
+                    "assignment": override.get("playlist") or default.get("playlist"),
+                }
+            )
+        return out
+
+    # ---- blobs and variants ----
+
+    def blob_path(self, blob_hash: str):
+        return self.s.blobs_dir / f"{blob_hash}.zclip"
+
+    def write_blob(self, blob_hash: str, data: bytes) -> None:
+        path = self.blob_path(blob_hash)
+        if path.exists():
+            return
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+
+    def read_blob(self, blob_hash: str) -> bytes | None:
+        path = self.blob_path(blob_hash)
+        return path.read_bytes() if path.is_file() else None
+
+    def get_variant(self, key: str) -> tuple[str, dict] | None:
+        with self._db() as con:
+            row = con.execute(
+                "SELECT blob_hash, meta FROM variants WHERE key=?", (key,)
+            ).fetchone()
+            if not row or not self.blob_path(row["blob_hash"]).is_file():
+                return None
+            con.execute("UPDATE variants SET last_used=? WHERE key=?", (now_iso(), key))
+        return row["blob_hash"], json.loads(row["meta"])
+
+    def put_variant(self, key: str, blob_hash: str, meta: dict) -> None:
+        with self._db() as con:
+            con.execute(
+                "INSERT INTO variants(key, blob_hash, meta, last_used) VALUES (?,?,?,?)"
+                " ON CONFLICT(key) DO UPDATE SET blob_hash=excluded.blob_hash,"
+                " meta=excluded.meta, last_used=excluded.last_used",
+                (key, blob_hash, json.dumps(meta), now_iso()),
+            )
+
+    # ---- GC and storage ----
+
+    def gc(self) -> None:
+        cutoff = now_iso(-self.s.device_max_age_days)
+        with self._db() as con:
+            con.execute("DELETE FROM variants WHERE last_used < ?", (cutoff,))
+            referenced = {
+                r["blob_hash"] for r in con.execute("SELECT DISTINCT blob_hash FROM variants")
+            }
+            con.execute("DELETE FROM devices WHERE last_seen < ?", (cutoff,))
+        grace = time.time() - self.s.gc_grace_seconds
+        for path in self.s.blobs_dir.glob("*.zclip"):
+            if path.stem not in referenced and path.stat().st_mtime < grace:
+                path.unlink()
+
+    def storage_used(self) -> int:
+        total = 0
+        for d in (self.s.sources_dir, self.s.blobs_dir):
+            for path in d.rglob("*"):
+                if path.is_file():
+                    total += path.stat().st_size
+        return total
+
+    def storage_full(self) -> bool:
+        return self.storage_used() > self.s.max_storage_bytes
