@@ -237,8 +237,7 @@ it also clears it, so the next manifest has `null` again. A preview of the wall
 never takes it.
 
 **ETag semantics:** `version` is a hash of the *resolved manifest* — clip hash,
-brightness, fade_ms, poll_interval_ms, truncated, migrate_url. Changing any of
- them changes `version`. The
+brightness, fade_ms, poll_interval_ms, truncated, migrate_url. Changing any of them changes `version`. The
 `ETag` response header is the quoted form `"<version>"`; the client echoes that
 quoted string in `If-None-Match`; the server strips quotes before comparing and
 returns `304 Not Modified` on match. `version` in the JSON body is unquoted.
