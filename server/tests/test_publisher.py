@@ -1,5 +1,11 @@
-"""Tests for tools/publisher.py against a real (in-process) server."""
+"""Tests for tools/publisher.py against a real (in-process) server.
 
+Three cases, one per way the helper can leak or fight: an unchanged frame must
+cost nothing, a changed frame must not leave the old content row behind, and
+the manifest query must come from the device's own registered profile.
+"""
+
+import io
 import sys
 from pathlib import Path
 
@@ -20,8 +26,6 @@ def solid(color):
 
 
 def _png(image):
-    import io
-
     buf = io.BytesIO()
     image.save(buf, format="PNG")
     return buf.getvalue()
@@ -35,31 +39,33 @@ def pub(client):
     )
 
 
-def test_show_uploads_once_and_reuses_identical_bytes(pub, client):
+def test_show_uploads_once_then_costs_nothing(pub, client):
     r1 = pub.show(solid((255, 0, 0)), "scores", DEV_ID, hold_ms=3000)
     assert r1.uploaded and r1.changed
 
+    # same bytes, same hold, already assigned: a dict lookup, no write
     r2 = pub.show(solid((255, 0, 0)), "scores", DEV_ID, hold_ms=3000)
-    assert r2.content_id == r1.content_id
-    assert not r2.uploaded
-    assert not r2.changed  # nothing written: same content, same hold, already assigned
+    assert r2.content_id == r1.content_id and not r2.uploaded and not r2.changed
 
-    content = client.get("/api/v1/content", headers=PUB).json()
-    assert len(content) == 1
+    # a new hold rewrites the playlist but must not re-upload the image
+    r3 = pub.show(solid((255, 0, 0)), "scores", DEV_ID, hold_ms=9000)
+    assert r3.content_id == r1.content_id and not r3.uploaded and r3.changed
+    playlists = {
+        p["name"]: p for p in client.get("/api/v1/playlists", headers=PUB).json()
+    }
+    assert playlists["scores"]["items"][0]["duration_ms"] == 9000
+
+    assert len(client.get("/api/v1/content", headers=PUB).json()) == 1
 
 
-def test_show_writes_when_the_image_changes(pub, client):
+def test_show_replaces_the_old_content_and_retakes_the_device(pub, client):
     pub.show(solid((255, 0, 0)), "scores", DEV_ID)
     r = pub.show(solid((0, 0, 255)), "scores", DEV_ID)
     assert r.uploaded and r.changed
     content = {c["id"] for c in client.get("/api/v1/content", headers=PUB).json()}
-    assert len(content) == 1, "the replaced image must not be left behind"
-    assert r.content_id in content
+    assert content == {r.content_id}, "the replaced image must not be left behind"
 
-
-def test_show_reassigns_when_another_publisher_took_the_device(pub, client):
-    pub.show(solid((255, 0, 0)), "scores", DEV_ID)
-    # a second publisher takes the device: give it its own content + playlist
+    # another publisher took the device: re-assign without re-uploading
     other = client.post(
         "/api/v1/content",
         headers=PUB,
@@ -73,55 +79,27 @@ def test_show_reassigns_when_another_publisher_took_the_device(pub, client):
     client.put(
         f"/api/v1/assign/device:{DEV_ID}", headers=PUB, json={"playlist": "other"}
     )
-    r = pub.show(solid((255, 0, 0)), "scores", DEV_ID)
-    assert r.changed and not r.uploaded
+    r2 = pub.show(solid((0, 0, 255)), "scores", DEV_ID)
+    assert r2.changed and not r2.uploaded
     assert pub.device(DEV_ID)["assignment"] == "scores"
 
 
-def test_show_changes_hold_without_reuploading(pub, client):
-    r1 = pub.show(solid((255, 0, 0)), "scores", DEV_ID, hold_ms=3000)
-    r2 = pub.show(solid((255, 0, 0)), "scores", DEV_ID, hold_ms=9000)
-    assert r2.content_id == r1.content_id and not r2.uploaded and r2.changed
-    playlists = {
-        p["name"]: p for p in client.get("/api/v1/playlists", headers=PUB).json()
-    }
-    assert playlists["scores"]["items"][0]["duration_ms"] == 9000
-
-
-def test_manifest_uses_the_devices_registered_profile(pub, client):
+def test_manifest_uses_the_registered_profile_and_rejects_unknown(pub, client):
     client.get(
         f"/api/v1/device/{DEV_ID}/manifest",
         params={
+            **GEOM,
             "width": 64,
             "height": 64,
-            "rotation": 0,
-            "mirror": 0,
             "panel_width": 64,
             "panel_height": 32,
             "panel_rotations": "180,0",
         },
         headers=PUB,
     )
-    dev_id = "wall-2"
-    client.get(
-        f"/api/v1/device/{dev_id}/manifest",
-        params={
-            "width": 64,
-            "height": 64,
-            "rotation": 0,
-            "mirror": 0,
-            "panel_width": 64,
-            "panel_height": 32,
-            "panel_rotations": "180,0",
-        },
-        headers=PUB,
-    )
-    pub.show(solid((255, 0, 0)), "scores", dev_id)
-    m = pub.manifest(dev_id)
-    assert m["clip"]["frame_count"] == 1
-    assert m["truncated"] is False
+    pub.show(solid((255, 0, 0)), "scores", DEV_ID)
+    m = pub.manifest(DEV_ID)
+    assert m["clip"]["frame_count"] == 1 and m["truncated"] is False
 
-
-def test_unknown_device_is_a_lookup_error(pub):
     with pytest.raises(LookupError):
         pub.manifest("never-seen")
