@@ -243,6 +243,24 @@ class Store:
                 ),
             )
 
+    def get_device(self, device_id: str) -> dict | None:
+        with self._db() as con:
+            row = con.execute("SELECT * FROM devices WHERE id=?", (device_id,)).fetchone()
+        if not row:
+            return None
+        return {
+            "id": row["id"],
+            "width": row["width"],
+            "height": row["height"],
+            "rotation": row["rotation"],
+            "mirror": bool(row["mirror"]),
+            "max_clip_bytes": row["max_clip_bytes"],
+            "panel_width": row["panel_width"],
+            "panel_height": row["panel_height"],
+            "panel_rotations": row["panel_rotations"],
+            "last_seen": row["last_seen"],
+        }
+
     def list_devices(self) -> list[dict]:
         with self._db() as con:
             rows = con.execute("SELECT * FROM devices ORDER BY id").fetchall()

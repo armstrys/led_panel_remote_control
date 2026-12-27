@@ -276,7 +276,7 @@ def main():
     }
     state["host"], state["port"] = net.split_url(state["conf"]["server_url"])
     state["auth"] = {"Authorization": "Bearer " + state["conf"]["device_token"]}
-    state["path"] = manifest_path()
+    state["path"] = manifest_path(state["conf"]["device_id"])
     apply_level(palette, 0.0)  # boot dark; the first manifest fades up
 
     def apply_config(patch):
@@ -286,7 +286,7 @@ def main():
             conf[key] = value
         state["host"], state["port"] = net.split_url(conf["server_url"])
         state["auth"] = {"Authorization": "Bearer " + conf["device_token"]}
-        state["path"] = manifest_path()
+        state["path"] = manifest_path(conf["device_id"])
         state["etag"] = None
         state["next_poll"] = 0.0
         state["backoff"] = 0.0
