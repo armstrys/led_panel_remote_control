@@ -226,6 +226,7 @@ Response `200`:
 
 `clip` may be `null` (display all black). `brightness` optional (`0.0–1.0`).
 `fade_ms` is how long the board takes to ramp to `brightness` (0 = instant).
+`poll_interval_ms` is this device's resolved check-in floor (see §5 assign).
 Because the board boots dark and ramps to the first manifest's brightness, a
 large `fade_ms` (e.g. 30000) gives a gentle wake-up sequence.
 `truncated` is `true` when frames/items were dropped to fit `max_clip_bytes`
@@ -303,14 +304,19 @@ GIF ingest clamps per-frame duration to ≥ 20 ms.
 #### `PUT /api/v1/assign/{target}`
 
 `target` is `device:{device_id}` or `default`.
-Body: `{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000 }` — partial
-update; omitted fields are left unchanged. Setting only `brightness` and/or
-`fade_ms` (no `playlist`) is allowed.
+Body: `{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000,
+"poll_interval_ms": 60000 }` — partial update; omitted fields are left
+unchanged. Setting only `brightness`, `fade_ms` and/or `poll_interval_ms` (no
+`playlist`) is allowed.
 
-Brightness and fade are per-device (a mounting property), resolved as device override →
-`default` assignment → `BRIGHTNESS` env default (1.0), and included in the
-manifest ETag. Resolution uses the manifest's device id, so `default` is the
-fallback assignment and its brightness covers every device without an override.
+Brightness, fade and poll interval are per-device, resolved as device override →
+`default` assignment → env default (`BRIGHTNESS` 1.0, `FADE_MS` 0,
+`POLL_INTERVAL_MS` 2000), and included in the manifest ETag. Resolution uses
+the manifest's device id, so `default` is the fallback assignment and its
+values cover every device without an override. `poll_interval_ms` is `500 ≤
+v ≤ 3600000`: it is a floor on how often the board checks in, not a schedule —
+the client only polls between clips, so a long playlist already stretches the
+interval. The floor exists because a device with no clip polls in a loop.
 
 Resolution: `device:{id}` → `default`. If neither resolves, `clip: null`.
 
@@ -326,11 +332,12 @@ from the glass. **Unauthenticated, read-only** (see the note below). All three
 are `404` for a device id that has never polled, and `.png`/`.gif` are `404`
 when no clip is assigned.
 
-- **`preview`** — JSON: `playlist`, `brightness`, `fade_ms`, `clip` (the
-  manifest's hash/frame_count/duration_ms), `truncated`, and `online`/`age_s`
-  from `last_seen` (online = seen within 60 s; the board polls every 2 s, so a
-  device that has not polled in a minute is off). `geometry` is a
-  human-readable line for a page.
+- **`preview`** — JSON: `playlist`, `brightness`, `fade_ms`,
+  `poll_interval_ms`, `clip` (the manifest's hash/frame_count/duration_ms),
+  `truncated`, and `online`/`age_s` from `last_seen` (online = seen within
+  `max(60 s, 2 × poll_interval_ms)`, so a wall moved to a slow poll interval is
+  not called off between its check-ins). `geometry` is a human-readable line
+  for a page.
 - **`preview.png?frame=N`** — one frame as PNG, `X-Clip-Hash` response header.
   RGB332 indices are re-expanded through the client palette **and the per-panel
   flips are undone**, so it is the viewer's view, not the raw framebuffer.
@@ -341,7 +348,8 @@ when no clip is assigned.
 `GET /` and `GET /preview/{device_id}` serve two self-contained HTML pages
 (no external CSS/JS/fonts) that poll these routes: the list of devices, and one
 wall large enough to read. `GET /api/v1/preview/devices` is the public device
-list they use (id, geometry, `last_seen`, `assignment` — no `max_clip_bytes`).
+list they use (id, geometry, `last_seen`, `assignment`, `online` — no
+`max_clip_bytes`).
 
 **Why no token:** a token over plaintext HTTP hides nothing from anyone who can
 read the wire, and this data is already lit up on a wall in the room. Requiring

@@ -84,6 +84,7 @@ To check actual pixels, download `clip.url`, unpack the `.zclip` (header layout 
 ## 6. Brightness, fades, and blanking
 
 - **Brightness and fade** go in the same assign call: `{"brightness":0.6,"fade_ms":8000}`. `brightness` is 0.0–1.0, `fade_ms` how long the board takes to reach it. Because the board boots dark for the first manifest it sees, `fade_ms` doubles as a wake-up ramp. Both are partial updates — omit a field and it stays put.
+- **Poll interval** is per device too, in the same call: `{"poll_interval_ms":60000}` (floor 500 ms, default 2000). It is a floor on how often the board checks in, not a schedule — the board only polls between clips, so raising it slows a wall that is already playing long clips and buys nothing. Raise it for a wall that changes rarely and shares a weak network; leave it at 2 s for anything a person is waiting on.
 - **Blank the wall**: delete the playlist the device is assigned (`DELETE /api/v1/playlists/{name}`) — resolution then yields `clip: null`. Assigning a playlist containing a solid black image also works and is easier to undo; setting `brightness: 0` works too but the driver treats 0 as "display off" and will not fade back out of it. Whichever you pick, say when it takes effect (see the latency note) — do not tell the user the board has already switched, because it only polls at clip boundaries.
 - **Delete content** only when it is unused; `DELETE /api/v1/content/{id}` answers 409 while a playlist still references it unless you pass `?force=true` (the playlist then skips that item at render time).
 

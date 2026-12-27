@@ -23,6 +23,17 @@ from . import manifest, render, zclip
 ONLINE_WINDOW_S = 60.0
 
 
+def online_window_s(poll_interval_ms: int) -> float:
+    """How long a device may stay quiet before the preview calls it off. A wall
+    moved to a slow poll interval is not offline just because it polls rarely."""
+    return max(ONLINE_WINDOW_S, 2 * poll_interval_ms / 1000.0)
+
+
+def is_online(last_seen: str | None, poll_interval_ms: int) -> bool:
+    age = age_seconds(last_seen)
+    return age is not None and age <= online_window_s(poll_interval_ms)
+
+
 def age_seconds(last_seen: str | None) -> float | None:
     if not last_seen:
         return None
@@ -99,7 +110,9 @@ def served(
 def payload(store, settings, device: dict) -> dict:
     """What the wall should show, in one dict (no pixels)."""
     age = age_seconds(device.get("last_seen"))
-    playlist, brightness, fade_ms = manifest.resolve(store, settings, device["id"])
+    playlist, brightness, fade_ms, poll_interval_ms = manifest.resolve(
+        store, settings, device["id"]
+    )
     body = manifest.build(
         store, settings, device["id"], profile_for(device), device["max_clip_bytes"]
     )
@@ -117,7 +130,8 @@ def payload(store, settings, device: dict) -> dict:
         "playlist": playlist,
         "brightness": brightness,
         "fade_ms": fade_ms,
-        "online": age is not None and age <= ONLINE_WINDOW_S,
+        "poll_interval_ms": poll_interval_ms,
+        "online": is_online(device.get("last_seen"), poll_interval_ms),
         "age_s": age,
         "geometry": geometry_line(device),
         "truncated": body.get("truncated", False),

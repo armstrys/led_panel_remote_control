@@ -178,6 +178,21 @@ to it. The board boots dark and ramps to the first manifest it sees, so
 `fade_ms: 30000` is a 30-second wake-up. Omit either field and it is left
 unchanged. Env defaults: `BRIGHTNESS`, `FADE_MS`.
 
+The same call sets how often the board checks in, per device:
+
+```sh
+curl -s -X PUT localhost:8080/api/v1/assign/device:scoreboard-1 \
+  -H "Authorization: Bearer $PUBLISH_TOKEN" -H 'content-type: application/json' \
+  -d '{"poll_interval_ms":60000}'
+```
+
+A wall that changes once an hour does not need to ask every 2 s. This is a
+floor, not a schedule: the board only polls between clips, so a 30 s playlist
+already makes it poll every 30 s whatever this says. Env default:
+`POLL_INTERVAL_MS` (2000); per-device value overrides it, `default` overrides
+it for every board without its own. Floor 500 ms — with no clip assigned the
+client would otherwise poll in a tight loop.
+
 Why palette scaling: `rgbmatrix.brightness` is documented as on/off only ("0.0
 turns the display off entirely and any other value up to 1.0 turns the display
 on fully"), so the client dims by rewriting the 256 palette entries — 6.35 ms
@@ -221,7 +236,8 @@ tools/push_config.py --host scoreboard-1.local \
   the rest of the API. Set `CONFIG_PORT = 0` in `settings.toml` to disable it.
 
 Everything else about a board is already server-side and needs no USB:
-playlist and clip, `brightness`, `fade_ms`, `POLL_INTERVAL_MS`.
+playlist and clip, `brightness`, `fade_ms` and `poll_interval_ms` (per device,
+via `PUT /api/v1/assign/device:{id}`).
 
 ## Deploy the client
 
