@@ -1,15 +1,26 @@
 import hashlib
 import hmac
+import io
 import json
 import re
 import secrets
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    UploadFile,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from PIL import Image
 from pydantic import BaseModel, Field
 
-from . import ingest, manifest, page, preview, render
+from . import ingest, manage, manifest, page, preview, render
 from .config import Settings
 from .store import Store
 
@@ -200,6 +211,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _preview_device(device_id)
         return HTMLResponse(page.device_shell(device_id))
 
+    @app.get("/manage", response_class=HTMLResponse)
+    def manage_page():
+        """The edit page. A shell only: it holds no data, and every request it
+        makes carries a publish token the user pastes in. Same origin, so the
+        only thing an unauthenticated visitor can read is the empty form."""
+        return HTMLResponse(manage.manage_shell())
+
     @app.get("/api/v1/preview/devices")
     def preview_devices():
         """Public device list for the preview page: the same fields as the
@@ -302,6 +320,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "base_durations_ms": content["base_durations"]
         }
 
+    @app.get("/api/v1/content/{content_id}/thumb.png", dependencies=[Depends(require_publish)])
+    def content_thumb(content_id: str):
+        """Frame 0 of a content row, for the manage page's list."""
+        content = store.get_content(content_id)
+        if not content:
+            raise HTTPException(status_code=404, detail="content not found")
+        frames = store.read_frames(content_id, 1)
+        if not frames:
+            raise HTTPException(status_code=404, detail="content has no frames")
+        buf = io.BytesIO()
+        Image.fromarray(frames[0]).save(buf, format="PNG")
+        return Response(content=buf.getvalue(), media_type="image/png",
+                        headers={"Cache-Control": "no-store"})
+
     @app.delete("/api/v1/content/{content_id}", dependencies=[Depends(require_publish)])
     def delete_content(content_id: str, force: bool = Query(default=False)):
         if not store.get_content(content_id):
@@ -363,6 +395,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/devices", dependencies=[Depends(require_publish)])
     def list_devices():
         return store.list_devices()
+
+    @app.delete("/api/v1/devices/{device_id}", dependencies=[Depends(require_publish)])
+    def delete_device(device_id: str):
+        if not store.delete_device(device_id):
+            raise HTTPException(status_code=404, detail=f"device {device_id} not found")
+        store.gc()
+        return {"deleted": device_id}
+
+    @app.get("/api/v1/assignments", dependencies=[Depends(require_publish)])
+    def list_assignments():
+        return store.list_assignments()
+
+    @app.delete("/api/v1/assign/{target}", dependencies=[Depends(require_publish)])
+    def delete_assignment(target: str):
+        if not store.delete_assignment(target):
+            raise HTTPException(status_code=404, detail=f"no assignment for {target}")
+        store.gc()
+        return {"deleted": target}
 
     return app
 

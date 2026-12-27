@@ -156,6 +156,33 @@ They are built from the same manifest build the board gets, so the picture is
 the served clip — quantized, dithered, per-panel flips undone. `preview.png`
 carries `X-Clip-Hash`; `preview.gif` plays at the wall's own frame durations.
 
+## Change things from a browser
+
+```
+http://<server>:8080/manage           → devices, content, playlists, assignments
+```
+
+The read-only pages above stay read-only. This one asks for a **publish token**
+and keeps it in this tab only (`sessionStorage` — not `localStorage`, not the
+URL, not a cookie), so the markup itself contains no credential and an
+unauthenticated visitor gets an empty form. Every action it performs is the
+same publish-scoped API call `curl` makes:
+
+- **devices** — pick a playlist, set brightness and fade, save; *Delete* removes
+  the row and the assignment that belonged to it, so a board that later polls
+  again starts clean. Clearing a playlist instead of choosing one returns the
+  device to the **default** row.
+- **content** — upload a PNG, GIF or `frame_00.png…` zip, see a thumbnail of
+  frame 0, delete (it asks before orphaning a playlist).
+- **playlists** — expand one to add/remove frames and set per-item duration in
+  ms, save, delete; or create a new one.
+- **assignments** — the raw rows (`default` and every `device:<id>`) with *Clear*.
+
+A device whose assignment points at a playlist that no longer exists shows that
+name with *missing* next to it rather than a blank dropdown — the state is
+broken and should not look idle. This is also the fastest way to clean up the
+stand-in rows the preview gallery creates.
+
 ## Tests and palette
 
 ```sh

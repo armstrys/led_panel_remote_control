@@ -211,6 +211,24 @@ class Store:
             )
         return new
 
+    def list_assignments(self) -> list[dict]:
+        with self._db() as con:
+            rows = con.execute("SELECT * FROM assignments ORDER BY target").fetchall()
+        return [
+            {
+                "target": r["target"],
+                "playlist": r["playlist"],
+                "brightness": r["brightness"],
+                "fade_ms": r["fade_ms"],
+            }
+            for r in rows
+        ]
+
+    def delete_assignment(self, target: str) -> bool:
+        with self._db() as con:
+            cur = con.execute("DELETE FROM assignments WHERE target=?", (target,))
+        return cur.rowcount > 0
+
     def get_assignment(self, target: str) -> dict | None:
         with self._db() as con:
             row = con.execute(
@@ -258,6 +276,18 @@ class Store:
                     ",".join(str(r) for r in profile.panel_rotations) or None,
                 ),
             )
+
+    def delete_device(self, device_id: str) -> bool:
+        """Drop a device row and its own assignment.
+
+        The assignment goes with it: `device:<id>` can never resolve again
+        once the board stops polling under that id, so keeping it would only
+        leave an invisible row the UI cannot show or clear.
+        """
+        with self._db() as con:
+            cur = con.execute("DELETE FROM devices WHERE id=?", (device_id,))
+            con.execute("DELETE FROM assignments WHERE target=?", (f"device:{device_id}",))
+        return cur.rowcount > 0
 
     def get_device(self, device_id: str) -> dict | None:
         with self._db() as con:
