@@ -76,8 +76,9 @@ while True:
 
 ## A one-off
 
-`tools/publisher.py --image card.png --playlist scores --device scoreboard-1`
-uploads, sets the playlist and assigns, then prints what the board will render.
+`cd server && uv run python ../tools/publisher.py --image card.png --playlist
+scores --device scoreboard-1` uploads, sets the playlist and assigns, then
+prints what the board will render.
 
 - **The clip loops.** A single image with `hold_ms` 10000 is re-shown every ten
   seconds — indistinguishable from static, and it keeps the board's response to

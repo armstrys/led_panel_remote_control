@@ -33,15 +33,23 @@ So blue is the weak axis — 4 levels where the driver could show 8.
 Because gamma 2.6 is applied *before* quantization, authoring by byte value is a
 trap:
 
-| authored RGB | quantized to |
+| authored RGB | what lands on the glass (measured, dithered) |
 |---|---|
-| `(0, 120, 0)` — a normal "grass green" | **black** |
-| `(0, 180, 0)` | `(0, 73, 0)` — dark green |
-| `(0, 255, 0)` | `(0, 255, 0)` |
-| `(128, 128, 128)` | `(36, 36, 0)` — near black, and yellow-tinted |
+| `(0, 120, 0)` — a normal "grass green" | 98% `(0, 36, 0)` — reads as black |
+| `(0, 180, 0)` | 83% `(0, 109, 0)`, 17% `(0, 73, 0)` — dark green |
+| `(0, 255, 0)` | `(0, 255, 0)` — the only level 7 you ever get |
+| `(128, 128, 128)` | `(36, 36, 0)` / `(36, 36, 85)` — near black, yellow-tinted |
+| `(150, 150, 150)` | mostly `(73, 73, 85)` — a dim grey, not a mid grey |
 
-**Author in RGB332 levels and invert the gamma** (`lvl(r, g, b)` with r,g 0-7
-and b 0-3: `byte = 255 * (level/max) ** (1/2.6)`). That makes level 4 green a
+**Author in RGB332 levels and invert the gamma:**
+
+```python
+def lvl(r, g, b):  # r,g 0-7; b 0-3 (blue is the weak axis)
+    return tuple(
+        round(255 * (v / m) ** (1 / 2.6)) for v, m in ((r, 7), (g, 7), (b, 3))
+    )
+```
+ That makes level 4 green a
 real mid-green instead of a shimmering near-black, and level space is linear
 light, so it is also the only place a gradient interpolates honestly.
 
@@ -63,10 +71,10 @@ Consequences that follow:
 - Put a 1 px black gutter between adjacent coloured tiles: bright neighbours
   bleed into each other on the diffuser and the boundary disappears.
 - The server's `panel_rotations` only expresses 0/180 flips; a 90°/270° mounted
-  strip is not representable yet (see SPEC §3 and the `panel_mounting` idea).
-  A preview-only stand-in can register the *viewer* geometry
-  (`panel_width=32, panel_height=64`) and the picture will be right even though
-  a real board would need the mounting axis.
+  strip is not representable yet (SPEC §3, the v1 limits). A preview-only
+  stand-in can register the *viewer* geometry (`panel_width=32,
+  panel_height=64`) and the picture will be right even though a real board
+  would need the mounting axis.
 - Design for the worst string: the longest team abbreviation, a 3-digit score,
   `12:59`. Fit with a ladder, then clip deliberately (append `..`) — never let
   a right-aligned label grow into its neighbour.

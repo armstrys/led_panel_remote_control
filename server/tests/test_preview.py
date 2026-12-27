@@ -138,6 +138,17 @@ def test_preview_with_no_assignment_says_so(client):
     assert r.status_code == 404 and isinstance(r.json()["detail"], str)
 
 
+def test_pages_escape_strings_that_come_from_the_api():
+    """Device ids and playlist names are attacker-supplied text as far as the
+    page is concerned: an id or a name with markup in it must not run."""
+    from app import page
+
+    assert "esc(d.id)" in page.index_shell()
+    assert "esc(d.assignment" in page.index_shell()
+    # a </script> in an id must not close the script block it sits in
+    assert "</script><script>" not in page.device_shell("</script><script>")
+
+
 def test_preview_pages_need_no_token(client):
     publish_wall(client, rgb(64, 64))
     page = client.get("/preview/scoreboard-1")

@@ -15,21 +15,7 @@ routes; nothing writable is reachable from here.
 from __future__ import annotations
 
 import html
-
-
-def _age(seconds: float | None) -> str:
-    if seconds is None:
-        return "never"
-    s = max(0, int(seconds))
-    if s < 90:
-        return f"{s} s ago"
-    minutes = s // 60
-    if minutes < 90:
-        return f"{minutes} min ago"
-    hours = minutes // 60
-    if hours < 48:
-        return f"{hours} h ago"
-    return f"{hours // 24} days ago"
+import json
 
 
 def index_shell() -> str:
@@ -46,9 +32,9 @@ async function load() {
     if (!r.ok) throw new Error(r.status + ' ' + (await r.text()).replace(/<[^>]+>/g, ''));
     const devices = await r.json();
     const list = document.getElementById('list');
-    list.innerHTML = devices.map(d => `<li><a href="/preview/${encodeURIComponent(d.id)}"><b>${d.id}</b></a>
-      <span class=dim>${d.width}x${d.height} &middot; ${d.assignment ?? 'no assignment'}</span>
-      <span class=state data-age="${d.last_seen}"></span>
+    list.innerHTML = devices.map(d => `<li><a href="/preview/${encodeURIComponent(d.id)}"><b>${esc(d.id)}</b></a>
+      <span class=dim>${d.width}x${d.height} &middot; ${esc(d.assignment ?? 'no assignment')}</span>
+      <span class=state data-age="${esc(d.last_seen)}"></span>
       <a class=thumb href="/preview/${encodeURIComponent(d.id)}">
         <img src="/api/v1/device/${encodeURIComponent(d.id)}/preview.png" alt=""
              style="aspect-ratio:${d.width}/${d.height}"
@@ -75,6 +61,7 @@ load();
 
 def device_shell(device_id: str) -> str:
     title = html.escape(device_id)
+    js_id = json.dumps(device_id).replace("</", "<\\/")
     return (
         _head(f"{title} · LED wall")
         + _AGE_JS
@@ -91,7 +78,7 @@ def device_shell(device_id: str) -> str:
 </dl>
 <p id=err class=err hidden></p>
 <script>
-const ID = {device_id!r};
+const ID = {js_id};
 let shown = null, timer = null;
 async function refresh() {{
   try {{
@@ -137,6 +124,11 @@ refresh();
 
 
 _AGE_JS = """<script>
+// device ids and playlist names come from the API: never put them in HTML raw
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"]/g, c =>
+    ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+}
 function AGE(seconds) {
   const s = Math.max(0, Math.floor(seconds));
   if (s < 90) return s + ' s ago';

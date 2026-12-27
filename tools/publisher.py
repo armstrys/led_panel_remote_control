@@ -12,8 +12,8 @@ already showing exactly what it was asked for.
 
 One-off, from the shell (see `main` at the bottom):
 
-    uv run python tools/publisher.py --image card.png --playlist scores \\
-        --device scoreboard-1
+    cd server && uv run python ../tools/publisher.py --image card.png \\
+        --playlist scores --device scoreboard-1
 
 Live service, from Python:
 
@@ -138,8 +138,8 @@ class Publisher:
         """Content id for these bytes; uploads only when the bytes are new.
 
         Returns (content_id, uploaded). The registry is keyed by the sha256 of
-        the uploaded file, so an unchanged frame costs one dict lookup and no
-        HTTP at all.
+        the uploaded file, so an unchanged frame costs a dict lookup and one
+        GET to confirm the row is still there.
         """
         data = png_bytes(image)
         digest = hashlib.sha256(data).hexdigest()
@@ -178,7 +178,7 @@ class Publisher:
         Idempotent: if the playlist already holds exactly this content with this
         hold and the device is already assigned to it, nothing is written and
         `changed` is False. That is what makes a service loop safe — a quiet
-        tick does one GET and no uploads.
+        tick is three GETs and no upload.
         """
         cid, uploaded = self.get_or_create(image, name or playlist)
         want = [{"content_id": cid, "duration_ms": hold_ms}]
@@ -207,10 +207,13 @@ class Publisher:
             )
             r.raise_for_status()
 
-        self._delete_unused(stale, keep=cid)
+        dead = self._delete_unused(stale, keep=cid)
+        if dead:  # keep the registry the size of the live content set
+            self._by_hash = {h: c for h, c in self._by_hash.items() if c not in dead}
+            self._save_registry()
         return Result(cid, uploaded, True)
 
-    def _delete_unused(self, candidates: list[str], keep: str) -> None:
+    def _delete_unused(self, candidates: list[str], keep: str) -> set[str]:
         """Delete content only when no playlist references it any more.
 
         The server never expires content rows (only rendered blobs and device
@@ -218,8 +221,9 @@ class Publisher:
         source PNG per tick. Attempting this delete, and tolerating a 409, is
         the difference between a service and a slow 413.
         """
+        dead: set[str] = set()
         if not candidates:
-            return
+            return dead
         referenced = {
             item["content_id"]
             for p in self.playlists().values()
@@ -228,17 +232,17 @@ class Publisher:
         for cid in set(candidates):
             if cid == keep or cid in referenced:
                 continue
-            self.client.delete(
+            r = self.client.delete(
                 f"{self.server}/api/v1/content/{cid}", headers=self.headers
             )
+            if r.status_code < 300:
+                dead.add(cid)
+        return dead
 
 
 def _read_image(path: str) -> bytes:
-    data = Path(path).read_bytes()
-    if path.lower().endswith(".png"):
-        return data
-    # GIFs and other formats go up as-is; the server decodes them.
-    return data
+    # PNG, GIF, zip: the server decodes all of them.
+    return Path(path).read_bytes()
 
 
 def main() -> int:

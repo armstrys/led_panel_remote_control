@@ -1,11 +1,13 @@
 """Tests for tools/publisher.py against a real (in-process) server.
 
-Three cases, one per way the helper can leak or fight: an unchanged frame must
-cost nothing, a changed frame must not leave the old content row behind, and
-the manifest query must come from the device's own registered profile.
+One case per way the helper can leak or fight: an unchanged frame must cost
+nothing, a changed frame must not leave the old content row behind, the
+registry must survive a restart without growing forever, and the manifest
+query must come from the device's own registered profile.
 """
 
 import io
+import json
 import sys
 from pathlib import Path
 
@@ -82,6 +84,25 @@ def test_show_replaces_the_old_content_and_retakes_the_device(pub, client):
     r2 = pub.show(solid((0, 0, 255)), "scores", DEV_ID)
     assert r2.changed and not r2.uploaded
     assert pub.device(DEV_ID)["assignment"] == "scores"
+
+
+def test_registry_survives_a_restart_and_does_not_grow(client, tmp_path):
+    client.get(f"/api/v1/device/{DEV_ID}/manifest", params=GEOM, headers=PUB)
+    reg = tmp_path / "reg.json"
+    pub = Publisher("http://testserver", "pub-token", registry_path=reg, client=client)
+    r1 = pub.show(solid((255, 0, 0)), "scores", DEV_ID)
+    assert json.loads(reg.read_text())
+
+    # a restarted service reads its ids back: same id, no upload
+    pub2 = Publisher("http://testserver", "pub-token", registry_path=reg, client=client)
+    r2 = pub2.show(solid((255, 0, 0)), "scores", DEV_ID)
+    assert r2.content_id == r1.content_id and not r2.uploaded and not r2.changed
+
+    # replacing the frame drops the dead id from the registry as well, so a
+    # loop that renders new bytes every tick does not grow the file forever
+    for i in range(5):
+        pub2.show(solid((0, 40 * i + 1, 0)), "scores", DEV_ID)
+    assert len(json.loads(reg.read_text())) == 1
 
 
 def test_manifest_uses_the_registered_profile_and_rejects_unknown(pub, client):
