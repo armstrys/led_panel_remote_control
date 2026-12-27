@@ -13,8 +13,8 @@ import os
 import httpx
 import wall4
 
-SERVER = os.environ.get("LED_SERVER", "http://127.0.0.1:8090")
-TOKEN = os.environ.get("LED_PUBLISH_TOKEN", "")
+SERVER = os.environ.get("LED_SERVER") or os.environ.get("SERVER_URL", "http://127.0.0.1:8090")
+TOKEN = os.environ.get("LED_PUBLISH_TOKEN") or os.environ.get("PUBLISH_TOKEN", "")
 DEVICE_TOKEN = os.environ.get("LED_DEVICE_TOKEN", "")
 DEVICE = "wall4"
 W, H = 128, 64

@@ -14,8 +14,8 @@ import os
 
 import httpx
 
-SERVER = os.environ.get("LED_SERVER", "http://127.0.0.1:8090")
-TOKEN = os.environ.get("LED_PUBLISH_TOKEN", "")
+SERVER = os.environ.get("LED_SERVER") or os.environ.get("SERVER_URL", "http://127.0.0.1:8090")
+TOKEN = os.environ.get("LED_PUBLISH_TOKEN") or os.environ.get("PUBLISH_TOKEN", "")
 
 
 def auth() -> dict:
