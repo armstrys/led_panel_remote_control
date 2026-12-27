@@ -85,8 +85,8 @@ prints what the board will render.
   `assign` inside that window.
 - **To blank the wall**, delete the playlist the device is assigned
   (`DELETE /api/v1/playlists/{name}`) or assign a playlist holding a black
-  image. `brightness: 0` also works but the driver treats 0 as "display off" and
-  cannot fade back out of it.
+  image. `brightness: 0` also works — the client scales its palette to black,
+  so it fades back up like any other level.
 - **To leave and come back**, keep the playlist name: re-publishing to the same
   name replaces its items, so the board picks the new content up at its next
   boundary with no reassign.
