@@ -48,6 +48,33 @@ def assign(client: httpx.Client, device: str, playlist: str) -> None:
     r.raise_for_status()
 
 
+def tick(client: httpx.Client, device: str, fallback: str | None, last: str | None = None) -> str | None:
+    """One sweep: read the claims, assign the winner if it differs from the device.
+
+    A winner whose playlist the server does not know (a service that claimed
+    before publishing, or one whose playlist was deleted) falls back rather
+    than stalling the wall on the previous content until its TTL lapses.
+    """
+    w = claims.winner()
+    want = w.playlist if w else fallback
+    dev = device_assignment(client, device)
+    current = (dev or {}).get("assignment")
+    if want and want != current:
+        why = f"{w.name} p{w.priority}" if w else "fallback"
+        try:
+            assign(client, device, want)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in (400, 404) or not fallback or want == fallback:
+                raise
+            print(f"{time.strftime('%H:%M:%S')} {want} is unknown; falling back to {fallback}", flush=True)
+            assign(client, device, fallback)
+            want, why = fallback, "fallback (winner's playlist is unknown)"
+        print(f"{time.strftime('%H:%M:%S')} assign {device} -> {want} ({why})", flush=True)
+    elif want != last:
+        print(f"{time.strftime('%H:%M:%S')} settled on {want}", flush=True)
+    return want
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="probe")
@@ -59,17 +86,7 @@ def main() -> int:
     last: str | None = None
     while True:
         try:
-            w = claims.winner()
-            want = w.playlist if w else a.fallback
-            dev = device_assignment(client, a.device)
-            current = (dev or {}).get("assignment")
-            if want and want != current:
-                assign(client, a.device, want)
-                why = f"{w.name} p{w.priority}" if w else "fallback"
-                print(f"{time.strftime('%H:%M:%S')} assign {a.device} -> {want} ({why})", flush=True)
-            elif want != last:
-                print(f"{time.strftime('%H:%M:%S')} settled on {want}", flush=True)
-            last = want
+            last = tick(client, a.device, a.fallback, last)
         except Exception as exc:  # noqa: BLE001 - keep the loop alive; the wall keeps what it has
             print("switchboard error:", exc, flush=True)
         time.sleep(a.interval)

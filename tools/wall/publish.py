@@ -50,6 +50,7 @@ def publish(
     hold_ms: int = 10000,
     name: str = "card",
     assign: bool = True,
+    client: httpx.Client | None = None,
 ) -> str:
     """Upload, point the playlist at it, optionally assign, then clean up.
 
@@ -59,7 +60,7 @@ def publish(
     """
     if assign and not device:
         raise ValueError("assign=True needs a device")
-    client = httpx.Client(timeout=20)
+    client = client or httpx.Client(timeout=20)
     old = previous_content(playlist, client)
     cid = upload(path, name, client)
     r = client.put(

@@ -28,7 +28,9 @@ a lease (a *claim*) on the wall:
   Priority, then longest remaining TTL, then name → deterministic winner.
 - `switchboard.py` — the only process that calls `assign`. Every 5 s it picks
   the winner and assigns only when the device isn't already there. One HTTP
-  write per real change.
+  write per real change. A winner naming a playlist the server does not know
+  (claimed before publishing, or deleted since) falls back instead of stalling
+  the wall on the previous content until the lease lapses.
 - `card.py` — a one-off: publish an image/text as a short-lived p200 claim.
 
 Claims expire on their own, so a crashed or stopped service releases the wall
