@@ -48,7 +48,11 @@ async function load() {
     const list = document.getElementById('list');
     list.innerHTML = devices.map(d => `<li><a href="/preview/${encodeURIComponent(d.id)}"><b>${d.id}</b></a>
       <span class=dim>${d.width}x${d.height} &middot; ${d.assignment ?? 'no assignment'}</span>
-      <span class=state data-age="${d.last_seen}"></span></li>`).join('')
+      <span class=state data-age="${d.last_seen}"></span>
+      <a class=thumb href="/preview/${encodeURIComponent(d.id)}">
+        <img src="/api/v1/device/${encodeURIComponent(d.id)}/preview.png" alt=""
+             style="aspect-ratio:${d.width}/${d.height}"
+             onerror="this.closest('.thumb').hidden=true"></a></li>`).join('')
       || '<li class=dim>no devices have polled yet</li>';
     document.querySelectorAll('.state[data-age]').forEach(el => {
       const t = Date.parse(el.dataset.age);
@@ -163,6 +167,9 @@ dd { margin:0; font-variant-numeric:tabular-nums; }
 .state.off { color:#8b8c94; }
 .list { list-style:none; padding:0; }
 .list li { padding:.45rem 0; border-bottom:1px solid #1c1d22; }
+.thumb { display:block; margin:.4rem 0 0; }
+.thumb img { width:min(100%,18rem); height:auto; image-rendering:pixelated; background:#000;
+             border-radius:4px; box-shadow:0 0 0 1px #23242a; }
 .list a { color:#e8e8ea; text-decoration:none; }
 .err { color:#ff9a9a; }
 """
