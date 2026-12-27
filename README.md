@@ -101,7 +101,7 @@ list endpoints make the rest discoverable without leaving the API.
 implementation for a loop. It uploads **only when the bytes are new** (content
 rows are never garbage-collected, so a loop that re-uploads every tick leaks
 until 413), reuses the content id for repeated frames, and reports whether it
-actually wrote anything — which makes a quiet tick one `GET` and no writes.
+actually wrote anything — which makes a quiet tick three `GET`s and no writes.
 
 ```python
 from tools.publisher import Publisher
