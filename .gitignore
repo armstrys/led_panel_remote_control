@@ -10,5 +10,9 @@ skills/*-workspace/*
 !skills/*-workspace/benchmark.md
 !skills/*-workspace/eval_harness.py
 
+.env
+.env.*
+!.env.example
+
 # publisher state (content-id registry); local to a deployment
 tools/.publisher-registry.json
