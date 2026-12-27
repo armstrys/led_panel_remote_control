@@ -37,6 +37,7 @@ def index_shell() -> str:
         _head("LED walls")
         + _AGE_JS
         + """<h1>LED walls</h1>
+<p class=dim style="margin-top:-.4rem">read-only view &middot; <a href="/manage">manage content &amp; devices</a></p>
 <ul id=list class=list><li class=dim>loading…</li></ul>
 <p id=err class=err hidden></p>
 <script>
