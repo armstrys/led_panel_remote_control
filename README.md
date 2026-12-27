@@ -95,10 +95,43 @@ curl -s -X PUT localhost:8080/api/v1/assign/device:scoreboard-1 \
 Errors are always `{"detail": "<string>"}`. `devices`, `content`, `playlists`
 list endpoints make the rest discoverable without leaving the API.
 
+## Look at what a wall should be showing (no hardware needed)
+
+The wall can be switched off and the board asleep and still you can see what it
+*would* display. Open:
+
+```
+http://<server>:8080/                → every device that has ever polled
+http://<server>:8080/preview/<id>    → one wall, the picture it should show
+```
+
+No token is needed, and that is deliberate: the preview shows what is already
+lit up on a wall in the room, and a token over plaintext HTTP would not hide it
+from anyone who could read the wire. The `/` and `/preview/<id>` pages are
+static shells — the browser fetches `/api/v1/preview/*`, which are read-only.
+Everything that writes still requires a publish key.
+
+The page shows the clip as a viewer sees it (server-quantized, per-panel flips
+undone), plus its playlist, brightness, clip hash and when the board was last
+seen — `offline` when the wall has not polled in a minute.
+
+For scripts, the same data without a page:
+
+```sh
+curl localhost:8080/api/v1/preview/devices
+curl localhost:8080/api/v1/device/probe/preview
+curl -o wall.gif localhost:8080/api/v1/device/probe/preview.gif
+curl -o wall.png localhost:8080/api/v1/device/probe/preview.png
+```
+
+They are built from the same manifest build the board gets, so the picture is
+the served clip — quantized, dithered, per-panel flips undone. `preview.png`
+carries `X-Clip-Hash`; `preview.gif` plays at the wall's own frame durations.
+
 ## Tests and palette
 
 ```sh
-cd server && uv run pytest            # 15 tests, includes the client/server palette check
+cd server && uv run pytest            # includes the client/server palette check
 uv run python ../tools/gen_palette.py  # regenerate client/palette.py after touching render.py
 ```
 
