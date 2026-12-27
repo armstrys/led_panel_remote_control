@@ -49,7 +49,8 @@ Header: `If-None-Match: "<version>"`.
     "url": "/api/v1/assets/ab12….zclip",
     "frame_count": 12,
     "duration_ms": 1200
-  }
+  },
+  "migrate_url": null
 }
 ```
 
@@ -58,6 +59,10 @@ Header: `If-None-Match: "<version>"`.
   strips quotes from `If-None-Match`. `304 Not Modified` when it matches.
 - `clip` may be `null` → display black.
 - `truncated: true` → frames were dropped to fit `max_clip_bytes`.
+- `migrate_url` is a one-shot: queued by `POST /api/v1/devices/{id}/migrate`
+  and handed out exactly once (the next manifest has it `null` again, with a
+  different `version`). The board switches host, clears its ETag and saves it to
+  NVM.
 - `poll_interval_ms` is a floor, not a schedule: the board only polls between
   clips, so a 30 s playlist already polls every 30 s.
 - The poll also registers the device and refreshes its stored profile and
@@ -132,9 +137,42 @@ Registered devices with `id`, `width`, `height`, `rotation`, `mirror`,
 `max_clip_bytes`, `panel_width`, `panel_height`, `panel_rotations`, `last_seen`
 and resolved `assignment`.
 
+### `DELETE /api/v1/devices/{id}`
+
+Drops the device row and its own `device:{id}` assignment. `404` if unknown.
+
+### `POST /api/v1/devices/{id}/migrate`
+
+```json
+{ "server_url": "http://192.168.1.142:8091" }
+```
+
+Publish scope. Queues a one-shot move: the device's next manifest carries
+`migrate_url`, the board switches, clears its ETag and writes the host to NVM.
+`server_url` must be `http(s)://` and ≤ 200 chars (`400`), device must exist
+(`404`). This is the supported way to point a board at another server; the
+board's LAN config port requires its own `CONFIG_KEY` (see the repo README).
+
+### `GET /api/v1/assignments` · `DELETE /api/v1/assign/{target}`
+
+List every assignment (`target`, `playlist`, `brightness`, `fade_ms`,
+`poll_interval_ms`) and clear one. Publish scope.
+
+### `GET /api/v1/content/{id}/thumb.png`
+
+First frame as a PNG thumbnail, publish scope. `404` if the content or its
+source is gone.
+
 ### `GET /healthz`
 
 Unauthenticated `{"status":"ok"}`.
+
+## Unauthenticated surface (read-only by design)
+
+`GET /`, `GET /manage` (the browser dashboard — a shell, it asks for a publish
+key and keeps it in `sessionStorage`), `GET /preview/{device_id}`,
+`GET /api/v1/preview/devices`, and `GET /api/v1/device/{id}/preview{,.png,.gif}`.
+None of them return tokens, and none write.
 
 ## Server env
 

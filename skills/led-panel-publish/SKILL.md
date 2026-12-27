@@ -23,6 +23,8 @@ Each device entry carries the profile you need: `id`, `width` × `height` (the w
 
 Pick a target: `device:{id}` for one board, `default` for every board without its own assignment. When the user just says "the display" and there is exactly one device, use it and say which one you used.
 
+For a human at a browser, `$SERVER_URL/manage` is the dashboard (content, playlists, devices, assignments) — it asks for a publish key and keeps it in `sessionStorage`. `$SERVER_URL/preview/{device_id}` shows what a board is served, no key needed.
+
 ## 2. Size the content to the wall
 
 Author at the wall's `width` × `height` (64×64 for two 64×32 panels stacked, 64×32 for one panel). The server letterboxes and nearest-neighbour scales anything else, so a mismatch is survivable but gives black bars or mangled pixel text.
@@ -91,6 +93,7 @@ To check actual pixels, download `clip.url`, unpack the `.zclip` (header layout 
 ## 7. Things that surprise people
 
 - **Latency is bounded by the clip, not the poll interval.** Always tell the user when a change will appear, and never claim the board has already switched unless you waited past its next boundary.  The board polls at clip loop boundaries, so a change lands within clip duration + ~2 s. A 30-second sunrise can take 30 seconds to show a new assignment. Keep clips short when the user expects quick changes, and tell them what to expect.
+- **Moving a board is a server call, not a board port.** `POST /api/v1/devices/{id}/migrate` with `{"server_url": "..."}` (publish scope) queues a one-shot move that the board applies on its next manifest. The board's own LAN config endpoint (port 8088) requires its own `CONFIG_KEY` — a publish key gets a `401` there, and it is not the way to move a board.
 - **Errors are always `{"detail": "<string>"}`** — 400 validation, 401 missing token, 403 wrong scope, 404 unknown, 409 referenced content, 413 too large / storage full, 422 schema. Surface the string; don't guess the cause.
 - **Tokens**: `PUBLISH_TOKEN` writes and can also read manifests and assets; the board's device token is read-only. Never put the device token in a playlist or asset URL — send it as a header.
 - **Devices register themselves** on their first poll, so a brand-new device shows up in `/api/v1/devices` only after it has connected once.
