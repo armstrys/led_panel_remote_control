@@ -48,10 +48,16 @@ def main():
     parser.add_argument("--device-token")
     parser.add_argument("--key", default=os.environ.get("CONFIG_KEY", ""),
                         help="the board's CONFIG_KEY (default: $CONFIG_KEY)")
+    parser.add_argument("--clear", action="store_true",
+                        help="drop the NVM push record; settings.toml wins again at next boot")
     args = parser.parse_args()
 
     if not args.key:
         raise SystemExit("set --key or CONFIG_KEY: the board rejects pushes without it")
+
+    if args.clear:
+        print(json.dumps(call(args.host, args.port, "PUT", {"clear": True}, key=args.key), indent=2))
+        return
 
     if args.show or not any((args.server_url, args.device_id, args.device_token)):
         print(json.dumps(call(args.host, args.port, "GET", key=args.key), indent=2))

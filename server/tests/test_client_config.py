@@ -76,3 +76,13 @@ def test_config_push_needs_the_boards_key():
     # no key provisioned on the board -> nothing is authorized, not everything
     assert cfg.authorized("Bearer ", "") is False
     assert cfg.authorized("Bearer anything", "") is False
+
+
+def test_clear_nvm_drops_the_pushed_record():
+    cfg = load()
+    nvm = bytearray(64)
+    assert cfg.clear_nvm(None) is False
+    assert cfg.save_nvm(nvm, {"server_url": "http://new:8080"}) is True
+    assert cfg.load_nvm(nvm) == {"server_url": "http://new:8080"}
+    assert cfg.clear_nvm(nvm) is True
+    assert cfg.load_nvm(nvm) is None              # settings.toml values win again

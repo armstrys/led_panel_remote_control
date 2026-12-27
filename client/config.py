@@ -85,6 +85,14 @@ def load_nvm(nvm):
     return record if isinstance(record, dict) else None
 
 
+def clear_nvm(nvm):
+    """Forget the pushed record so settings.toml values win again at boot."""
+    if not nvm or len(nvm) < len(NVM_MAGIC):
+        return False
+    nvm[0 : len(NVM_MAGIC)] = b"\x00" * len(NVM_MAGIC)
+    return True
+
+
 def save_nvm(nvm, record):
     """Persist a push record. False when the board has no usable NVM."""
     if not nvm:

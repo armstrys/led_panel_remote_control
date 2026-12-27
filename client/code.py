@@ -160,7 +160,16 @@ def handle_control(listener, state, conf, apply):
                 })
             elif method == "PUT":
                 try:
-                    patch = cfgmod.validate(json.loads(body))
+                    payload = json.loads(body)
+                except Exception as exc:
+                    _reply(conn, 400, {"detail": str(exc)})
+                    return
+                if payload == {"clear": True}:
+                    # drops the NVM record; settings.toml values apply at next boot
+                    _reply(conn, 200, {"cleared": cfgmod.clear_nvm(microcontroller.nvm)})
+                    return
+                try:
+                    patch = cfgmod.validate(payload)
                 except Exception as exc:
                     _reply(conn, 400, {"detail": str(exc)})
                     return
@@ -364,6 +373,16 @@ def main():
             state["target"] = brightness
             state["fading"] = fade_ms > 0
             print("brightness %.2f over %d ms" % (brightness, fade_ms))
+        migrate = manifest.get("migrate_url")
+        if migrate and migrate != state["conf"]["server_url"]:
+            # The current server asked us to move: trust it (it already picks
+            # what we show), keep the identity, save it so a reboot stays moved.
+            record = {k: state["conf"][k] for k in cfgmod.PUSHABLE}
+            record["server_url"] = migrate
+            saved = cfgmod.save_nvm(microcontroller.nvm, record)
+            print("migrating to", migrate, "(saved to NVM)" if saved else "(no NVM)")
+            apply_config({"server_url": migrate})
+            return
         clip = manifest.get("clip")
         if clip is None:
             state["clip"] = None

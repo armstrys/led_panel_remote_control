@@ -268,6 +268,20 @@ CONFIG_KEY=... tools/push_config.py --host scoreboard-1.local \
   rest of the LAN API, so it stops strangers, not a sniffer. Set
   `CONFIG_PORT = 0` in `settings.toml` to disable the endpoint entirely.
 
+**Moving a board without touching it** is a server call, not a board port — the
+board already trusts whichever server it polls, so the move authority lives next
+to the publish token:
+
+```sh
+curl -s -X POST "$SERVER_URL/api/v1/devices/probe/migrate" \
+  -H "Authorization: Bearer $PUBLISH_TOKEN" -H 'content-type: application/json' \
+  -d '{"server_url":"http://192.168.1.142:8091"}'
+```
+
+The next manifest carries `migrate_url` once; the board switches, clears its
+ETag and saves the new host to NVM. `CONFIG_KEY=… tools/push_config.py --host <board>
+--clear` drops the NVM record so `settings.toml` values win again at next boot.
+
 Everything else about a board is already server-side and needs no USB:
 playlist and clip, `brightness`, `fade_ms` and `poll_interval_ms` (per device,
 via `PUT /api/v1/assign/device:{id}`).

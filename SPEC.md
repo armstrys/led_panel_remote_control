@@ -520,7 +520,13 @@ is pushed directly to it over the LAN:
     rejected: it needs a new display buffer, so it stays in `settings.toml`.
 - The board advertises `<device_id>.local` and `_ledpanel._tcp` over mDNS when
   the firmware supports `mdns`, so the pusher does not need its address.
-- `tools/push_config.py` is the stdlib-only pusher.
+- `tools/push_config.py` is the stdlib-only pusher; `--clear` (`PUT
+  {"clear": true}`) drops the NVM record so `settings.toml` wins again at boot.
+- The primary way to move a board is server-side: `POST
+  /api/v1/devices/{id}/migrate {"server_url"}` (publish scope). The next
+  manifest carries `migrate_url` exactly once; the board switches host, clears
+  its ETag and saves it to NVM. The config endpoint stays as the fallback for a
+  board whose server is gone.
 - Both routes require `Authorization: Bearer $CONFIG_KEY`, the key declared in
   the board's `settings.toml`; a missing or wrong key is a 401. A board with no
   `CONFIG_KEY` refuses every push, so moving a device needs physical access

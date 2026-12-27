@@ -36,6 +36,10 @@ class PlaylistBody(BaseModel):
     items: list[PlaylistItem] = Field(min_length=1)
 
 
+class MigrateBody(BaseModel):
+    server_url: str
+
+
 class AssignBody(BaseModel):
     playlist: str | None = None
     brightness: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -173,6 +177,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if if_none_match and _strip_etag(if_none_match) == body["version"]:
             return Response(status_code=304, headers={"ETag": etag})
         return JSONResponse(content=body, headers={"ETag": etag})
+
+    @app.post("/api/v1/devices/{device_id}/migrate", dependencies=[Depends(require_publish)])
+    def post_migrate(device_id: str, body: MigrateBody):
+        """Point a board at another server: it applies this on its next poll.
+
+        The move authority lives here, next to the publish token, instead of on
+        an open LAN port on the board. Delivered once, in the manifest; the
+        board saves it to NVM and clears its ETag.
+        """
+        url = body.server_url.strip()
+        if not url.startswith(("http://", "https://")) or len(url) > 200:
+            raise HTTPException(
+                status_code=400, detail="server_url must be http(s):// and at most 200 chars"
+            )
+        if not store.set_migrate(device_id, url):
+            raise HTTPException(status_code=404, detail=f"device {device_id} has never polled")
+        return {"device_id": device_id, "server_url": url}
 
     @app.get("/api/v1/assets/{name}", dependencies=[Depends(require_device)])
     def get_asset(name: str):

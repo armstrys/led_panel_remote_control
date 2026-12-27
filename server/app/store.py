@@ -54,6 +54,7 @@ class Store:
                 "ALTER TABLE devices ADD COLUMN panel_width INTEGER",
                 "ALTER TABLE devices ADD COLUMN panel_height INTEGER",
                 "ALTER TABLE devices ADD COLUMN panel_rotations TEXT",
+                "ALTER TABLE devices ADD COLUMN migrate_url TEXT",
             ):
                 try:
                     con.execute(statement)
@@ -276,6 +277,27 @@ class Store:
                     ",".join(str(r) for r in profile.panel_rotations) or None,
                 ),
             )
+
+    def set_migrate(self, device_id: str, server_url: str) -> bool:
+        """Queue a one-shot server move for this device; False if it is unknown."""
+        with self._db() as con:
+            cur = con.execute(
+                "UPDATE devices SET migrate_url=? WHERE id=?", (server_url, device_id)
+            )
+        return cur.rowcount > 0
+
+    def take_migrate(self, device_id: str) -> str | None:
+        """Read and clear the queued move: a manifest delivers it exactly once."""
+        with self._db() as con:
+            row = con.execute(
+                "SELECT migrate_url FROM devices WHERE id=?", (device_id,)
+            ).fetchone()
+            url = row["migrate_url"] if row else None
+            if url:
+                con.execute(
+                    "UPDATE devices SET migrate_url=NULL WHERE id=?", (device_id,)
+                )
+        return url
 
     def delete_device(self, device_id: str) -> bool:
         """Drop a device row and its own assignment.
