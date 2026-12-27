@@ -1,0 +1,16 @@
+[project]
+name = "ledwall"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "pillow>=10",
+    "httpx>=0.27",
+    "numpy>=2.4.6",
+]
+
+[tool]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

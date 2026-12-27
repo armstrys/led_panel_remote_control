@@ -36,6 +36,8 @@ bench/           blit_bench.py (fps gate), net_probe.py (bare-MCU probe)
 client/          what goes on CIRCUITPY: code.py, net.py, palette.py, config.py
 tools/           deploy_client.sh, push_config.py, gen_palette.py, testcard.py, demo.py,
                  preview.py, wake_preview.py, publisher.py
+tools/wall/      publishers: the gamecast, countdown, one-off cards and the
+                 switchboard that decides which of them owns the wall
 previews/        PNG/GIF renders of what the wall should show (regenerate with preview.py)
 ```
 
