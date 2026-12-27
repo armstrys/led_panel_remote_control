@@ -6,10 +6,10 @@ import secrets
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import ingest, manifest, render
+from . import ingest, manifest, page, preview, render
 from .config import Settings
 from .store import Store
 
@@ -172,6 +172,77 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content=data,
             media_type="application/octet-stream",
             headers={"Cache-Control": "immutable"},
+        )
+
+    # ---- preview: what a wall should be showing ----
+    #
+    # These are deliberately unauthenticated. A token over plaintext HTTP buys
+    # no confidentiality, and this data is already on a lit wall in the room;
+    # requiring a publish (write-scope) key to *look* was worse than the risk.
+    # Keep this surface read-only and never add device tokens, assignments or
+    # content management to it. Same footing as the board's /config endpoint.
+
+    def _preview_device(device_id: str) -> dict:
+        device = store.get_device(device_id)
+        if device is None:
+            raise HTTPException(status_code=404, detail=f"device {device_id} has never polled")
+        return device
+
+    @app.get("/", response_class=HTMLResponse)
+    def index_page():
+        return HTMLResponse(page.index_shell())
+
+    @app.get("/preview/{device_id}", response_class=HTMLResponse)
+    def preview_page(device_id: str):
+        _preview_device(device_id)
+        return HTMLResponse(page.device_shell(device_id))
+
+    @app.get("/api/v1/preview/devices")
+    def preview_devices():
+        """Public device list for the preview page: the same fields as the
+        preview payload's `device` block, and no more."""
+        return [
+            {
+                "id": d["id"],
+                "width": d["width"],
+                "height": d["height"],
+                "panel_width": d["panel_width"],
+                "panel_height": d["panel_height"],
+                "panel_rotations": d["panel_rotations"],
+                "rotation": d["rotation"],
+                "mirror": d["mirror"],
+                "last_seen": d["last_seen"],
+                "assignment": d["assignment"],
+            }
+            for d in store.list_devices()
+        ]
+
+    @app.get("/api/v1/device/{device_id}/preview")
+    def preview_json(device_id: str):
+        return preview.payload(store, settings, _preview_device(device_id))
+
+    @app.get("/api/v1/device/{device_id}/preview.png")
+    def preview_png(device_id: str, frame: int = Query(default=0, ge=0)):
+        try:
+            data, clip = preview.png(store, settings, _preview_device(device_id), frame)
+        except LookupError:
+            raise HTTPException(status_code=404, detail="no clip is assigned to this device")
+        return Response(
+            content=data,
+            media_type="image/png",
+            headers={"Cache-Control": "no-store", "X-Clip-Hash": clip["hash"]},
+        )
+
+    @app.get("/api/v1/device/{device_id}/preview.gif")
+    def preview_gif(device_id: str):
+        try:
+            data, clip = preview.gif(store, settings, _preview_device(device_id))
+        except LookupError:
+            raise HTTPException(status_code=404, detail="no clip is assigned to this device")
+        return Response(
+            content=data,
+            media_type="image/gif",
+            headers={"Cache-Control": "no-store", "X-Clip-Hash": clip["hash"]},
         )
 
     # ---- publisher: content ----

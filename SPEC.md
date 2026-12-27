@@ -172,6 +172,12 @@ Base path `/api/v1`. JSON except assets.
 Keys are compared with a constant-time comparison, and the server refuses to
 start without `DEVICE_TOKEN` and at least one publisher key.
 
+The preview routes (§ `preview`) and the two HTML pages are the one deliberate
+exception: they are **unauthenticated read-only**, because a token over
+plaintext HTTP provides no confidentiality and the data is already on a lit
+wall. They never accept a token, never write, and never expose the content
+API.
+
 ### Errors
 
 Every non-2xx response carries `{"detail": "<string>"}` — one string, never a
@@ -311,6 +317,39 @@ Resolution: `device:{id}` → `default`. If neither resolves, `clip: null`.
 #### `GET /api/v1/devices`
 
 Registered devices: id, last geometry, tags-free profile, last_seen, assignment.
+
+#### `GET /api/v1/device/{device_id}/preview` · `preview.png` · `preview.gif`
+
+What this device **would** be served, for looking at when the wall is off —
+built from the same `manifest.build` call the board makes, so it cannot drift
+from the glass. **Unauthenticated, read-only** (see the note below). All three
+are `404` for a device id that has never polled, and `.png`/`.gif` are `404`
+when no clip is assigned.
+
+- **`preview`** — JSON: `playlist`, `brightness`, `fade_ms`, `clip` (the
+  manifest's hash/frame_count/duration_ms), `truncated`, and `online`/`age_s`
+  from `last_seen` (online = seen within 60 s; the board polls every 2 s, so a
+  device that has not polled in a minute is off). `geometry` is a
+  human-readable line for a page.
+- **`preview.png?frame=N`** — one frame as PNG, `X-Clip-Hash` response header.
+  RGB332 indices are re-expanded through the client palette **and the per-panel
+  flips are undone**, so it is the viewer's view, not the raw framebuffer.
+  `frame` is clamped to the clip's range.
+- **`preview.gif`** — the whole clip at the wall's own frame durations; a
+  still clip is a one-frame GIF.
+
+`GET /` and `GET /preview/{device_id}` serve two self-contained HTML pages
+(no external CSS/JS/fonts) that poll these routes: the list of devices, and one
+wall large enough to read. `GET /api/v1/preview/devices` is the public device
+list they use (id, geometry, `last_seen`, `assignment` — no `max_clip_bytes`).
+
+**Why no token:** a token over plaintext HTTP hides nothing from anyone who can
+read the wire, and this data is already lit up on a wall in the room. Requiring
+a publish (write-scope) key to *look* was the worse trade. Keep this surface
+read-only: it must never grow device tokens, content management, or anything
+that mutates state. Same footing as the board's `/config` endpoint (§7.5).
+The preview routes ignore an `Authorization` header entirely — sending one
+changes nothing.
 
 ## 6. Server storage, rendering, and GC
 
@@ -479,10 +518,23 @@ is pushed directly to it over the LAN:
 
 ## 8. Reference publisher script
 
-`scripts/publish.py` — stdlib-only Python (urllib). `SERVER_URL` and
-`PUBLISH_TOKEN` from env or flags. One command uploads content, sets the
-playlist, and assigns to a device or `default`. Publishing one image to playlist
-X **replaces** it with a single-item playlist; `--append` adds an item instead.
+`tools/publisher.py` — `Publisher` (httpx) plus a one-shot CLI. `SERVER_URL` and
+`PUBLISH_TOKEN` from env or flags. `show(image, playlist, device, hold_ms)`
+uploads content, sets the playlist, and assigns to a device; publishing one
+image to playlist X **replaces** it with a single-item playlist.
+
+A **service** (a loop, a cron) must not re-upload every tick: `POST /content`
+always mints a new id and §6's GC never deletes content rows, so a loop would
+leak a row and a source PNG per tick until `MAX_STORAGE_BYTES`. `Publisher`
+therefore keys content by the sha256 of the uploaded bytes
+(`get_or_create`, with an optional JSON registry so a restart remembers), and
+`show` returns `changed: false` without writing anything when the playlist
+already holds that content with that hold and the device is already assigned
+to it. It does not arbitrate between two services: **one publisher per device**
+is a deployment rule, not something the helper can enforce.
+
+See `skills/led-panel-publish/references/publishers.md` for the rules that make
+a loop safe.
 
 ## 9. Notes and open questions
 
@@ -491,9 +543,6 @@ X **replaces** it with a single-item playlist; `--append` adds an item instead.
   duration plus the poll interval. No server-side clip-duration cap.
 - **Client hash→blob cache** (avoid re-downloading a clip after assignment
   flips back) — later, not v1.
-- **Preview endpoint**, if ever added: `GET /api/v1/device/{id}/preview.png`
-  returning a PNG of what that device profile would show. Never a `?preview=1`
-  query on the manifest — it would fight ETag/304. Not in v1.
 - **Streaming**: out of scope.
 - **Server tests** (minimal pytest): render determinism per rotation/mirror,
   `.zclip` header round-trip, ETag/304, playlist duration scaling,

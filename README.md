@@ -35,7 +35,7 @@ server/tests/    pytest suite
 bench/           blit_bench.py (fps gate), net_probe.py (bare-MCU probe)
 client/          what goes on CIRCUITPY: code.py, net.py, palette.py, config.py
 tools/           deploy_client.sh, push_config.py, gen_palette.py, testcard.py, demo.py,
-                 preview.py, wake_preview.py
+                 preview.py, wake_preview.py, publisher.py
 previews/        PNG/GIF renders of what the wall should show (regenerate with preview.py)
 ```
 
@@ -95,10 +95,71 @@ curl -s -X PUT localhost:8080/api/v1/assign/device:scoreboard-1 \
 Errors are always `{"detail": "<string>"}`. `devices`, `content`, `playlists`
 list endpoints make the rest discoverable without leaving the API.
 
+## Publishing on a timer (a service)
+
+`tools/publisher.py` wraps the three calls and is the reference
+implementation for a loop. It uploads **only when the bytes are new** (content
+rows are never garbage-collected, so a loop that re-uploads every tick leaks
+until 413), reuses the content id for repeated frames, and reports whether it
+actually wrote anything — which makes a quiet tick three `GET`s and no writes.
+
+```python
+from tools.publisher import Publisher
+
+pub = Publisher(SERVER_URL, PUBLISH_TOKEN)
+result = pub.show(image, "scores", "scoreboard-1", hold_ms=12000)
+# result.changed is False when the wall already shows exactly this
+```
+
+One-off from the shell, printing what the board will render:
+
+```sh
+cd server
+uv run python ../tools/publisher.py --image card.png --playlist scores \
+    --device scoreboard-1 --hold-ms 10000
+```
+
+The same rules that make a loop safe — one publisher per device, `hold_ms`
+bounding update latency, and saying how old the picture is — are written up in
+[`skills/led-panel-publish/references/publishers.md`](skills/led-panel-publish/references/publishers.md).
+
+## Look at what a wall should be showing (no hardware needed)
+
+The wall can be switched off and the board asleep and still you can see what it
+*would* display. Open:
+
+```
+http://<server>:8080/                → every device that has ever polled
+http://<server>:8080/preview/<id>    → one wall, the picture it should show
+```
+
+No token is needed, and that is deliberate: the preview shows what is already
+lit up on a wall in the room, and a token over plaintext HTTP would not hide it
+from anyone who could read the wire. The `/` and `/preview/<id>` pages are
+static shells — the browser fetches `/api/v1/preview/*`, which are read-only.
+Everything that writes still requires a publish key.
+
+The page shows the clip as a viewer sees it (server-quantized, per-panel flips
+undone), plus its playlist, brightness, clip hash and when the board was last
+seen — `offline` when the wall has not polled in a minute.
+
+For scripts, the same data without a page:
+
+```sh
+curl localhost:8080/api/v1/preview/devices
+curl localhost:8080/api/v1/device/probe/preview
+curl -o wall.gif localhost:8080/api/v1/device/probe/preview.gif
+curl -o wall.png localhost:8080/api/v1/device/probe/preview.png
+```
+
+They are built from the same manifest build the board gets, so the picture is
+the served clip — quantized, dithered, per-panel flips undone. `preview.png`
+carries `X-Clip-Hash`; `preview.gif` plays at the wall's own frame durations.
+
 ## Tests and palette
 
 ```sh
-cd server && uv run pytest            # 15 tests, includes the client/server palette check
+cd server && uv run pytest            # includes the client/server palette check
 uv run python ../tools/gen_palette.py  # regenerate client/palette.py after touching render.py
 ```
 
