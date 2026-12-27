@@ -45,6 +45,8 @@ budget = (max_clip_bytes - 8) // (4 + width * height)
 
 `references/making-images.md` has the pixel pipeline in detail, plus the repo's generators (`tools/testcard.py`, `tools/demo.py`) if you are working inside the project.
 
+If this is a **repeating** publish (a loop, a cron, a scoreboard service), read `references/publishers.md` first — it covers what makes a loop safe: reusing content ids, not fighting another publisher for the device, and saying how old the picture is.
+
 ## 4. Publish in three calls
 
 ```sh

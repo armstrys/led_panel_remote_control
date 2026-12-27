@@ -7,3 +7,6 @@ data/
 .DS_Store
 skills/*-workspace/iteration-*/
 skills/*-workspace/runs/
+
+# publisher state (content-id registry); local to a deployment
+tools/.publisher-registry.json

@@ -479,10 +479,23 @@ is pushed directly to it over the LAN:
 
 ## 8. Reference publisher script
 
-`scripts/publish.py` — stdlib-only Python (urllib). `SERVER_URL` and
-`PUBLISH_TOKEN` from env or flags. One command uploads content, sets the
-playlist, and assigns to a device or `default`. Publishing one image to playlist
-X **replaces** it with a single-item playlist; `--append` adds an item instead.
+`tools/publisher.py` — `Publisher` (httpx) plus a one-shot CLI. `SERVER_URL` and
+`PUBLISH_TOKEN` from env or flags. `show(image, playlist, device, hold_ms)`
+uploads content, sets the playlist, and assigns to a device; publishing one
+image to playlist X **replaces** it with a single-item playlist.
+
+A **service** (a loop, a cron) must not re-upload every tick: `POST /content`
+always mints a new id and §6's GC never deletes content rows, so a loop would
+leak a row and a source PNG per tick until `MAX_STORAGE_BYTES`. `Publisher`
+therefore keys content by the sha256 of the uploaded bytes
+(`get_or_create`, with an optional JSON registry so a restart remembers), and
+`show` returns `changed: false` without writing anything when the playlist
+already holds that content with that hold and the device is already assigned
+to it. It does not arbitrate between two services: **one publisher per device**
+is a deployment rule, not something the helper can enforce.
+
+See `skills/led-panel-publish/references/publishers.md` for the rules that make
+a loop safe.
 
 ## 9. Notes and open questions
 
