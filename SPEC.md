@@ -521,8 +521,12 @@ is pushed directly to it over the LAN:
 - The board advertises `<device_id>.local` and `_ledpanel._tcp` over mDNS when
   the firmware supports `mdns`, so the pusher does not need its address.
 - `tools/push_config.py` is the stdlib-only pusher.
-- Precedence at boot: NVM record over `settings.toml`. No auth on the endpoint
-  (LAN plaintext, same posture as the rest of §5).
+- Both routes require `Authorization: Bearer $CONFIG_KEY`, the key declared in
+  the board's `settings.toml`; a missing or wrong key is a 401. A board with no
+  `CONFIG_KEY` refuses every push, so moving a device needs physical access
+  until a key is provisioned. Plaintext bearer over LAN HTTP: it keeps strangers
+  out, not a sniffer (§5).
+- Precedence at boot: NVM record over `settings.toml`.
 
 ## 8. Reference publisher script
 

@@ -60,6 +60,17 @@ def validate(patch):
     return out
 
 
+def authorized(header, key):
+    """True when a config request carries this board's key as a bearer token.
+
+    No key provisioned means no remote config at all: a board that has no
+    CONFIG_KEY in settings.toml cannot be moved by anyone on the LAN.
+    """
+    if not key or not header:
+        return False
+    return header.strip() == "Bearer " + key
+
+
 def load_nvm(nvm):
     """The stored push record, or None. Accepts None (boards without NVM)."""
     if not nvm or len(nvm) < len(NVM_MAGIC) + 1:

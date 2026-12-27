@@ -247,10 +247,10 @@ The client runs a small config endpoint on the board (port `CONFIG_PORT`, defaul
 
 ```sh
 # read it
-tools/push_config.py --host scoreboard-1.local
+CONFIG_KEY=... tools/push_config.py --host scoreboard-1.local
 
 # push a new server / identity; applied immediately, kept in NVM across reboots
-tools/push_config.py --host scoreboard-1.local \
+CONFIG_KEY=... tools/push_config.py --host scoreboard-1.local \
     --server-url http://ledbox.local:8080 --device-id scoreboard-1 --device-token "$DEVICE_TOKEN"
 ```
 
@@ -261,8 +261,12 @@ tools/push_config.py --host scoreboard-1.local \
 - Geometry (`panel_width/height`, rotations, mirror, sizes) is rejected with a
   400 — it needs a new display buffer, so it stays in `settings.toml`.
 - Precedence at boot: NVM record over `settings.toml`.
-- No auth on the endpoint: it is a LAN endpoint on the same plaintext footing as
-  the rest of the API. Set `CONFIG_PORT = 0` in `settings.toml` to disable it.
+- Every request must carry `Authorization: Bearer $CONFIG_KEY`, the key set in
+  the board's `settings.toml`; a wrong or missing key is a 401. A board with no
+  `CONFIG_KEY` refuses all pushes — moving a device is a physical-access
+  operation until someone provisions one. The key rides plaintext HTTP like the
+  rest of the LAN API, so it stops strangers, not a sniffer. Set
+  `CONFIG_PORT = 0` in `settings.toml` to disable the endpoint entirely.
 
 Everything else about a board is already server-side and needs no USB:
 playlist and clip, `brightness`, `fade_ms` and `poll_interval_ms` (per device,

@@ -63,3 +63,16 @@ def test_nvm_record_round_trip_and_absent_nvm():
     # garbage after the magic reads as "no record" instead of raising
     corrupt = bytearray(b"LPC2{not json\x00")
     assert cfg.load_nvm(corrupt) is None
+
+
+def test_config_push_needs_the_boards_key():
+    cfg = load()
+    assert cfg.authorized("Bearer s3cret", "s3cret") is True
+    assert cfg.authorized("Bearer s3cret\n", "s3cret") is True
+    assert cfg.authorized("Bearer nope", "s3cret") is False
+    assert cfg.authorized("bearer s3cret", "s3cret") is False   # scheme is case-sensitive
+    assert cfg.authorized("", "s3cret") is False
+    assert cfg.authorized("Bearer ", "s3cret") is False
+    # no key provisioned on the board -> nothing is authorized, not everything
+    assert cfg.authorized("Bearer ", "") is False
+    assert cfg.authorized("Bearer anything", "") is False

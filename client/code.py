@@ -39,6 +39,8 @@ W = PANEL_WIDTH * PANELS_ACROSS
 H = PANEL_HEIGHT * PANELS_DOWN
 MAX_CLIP_BYTES = int(os.getenv("MAX_CLIP_BYTES", 131072))
 CONFIG_PORT = int(os.getenv("CONFIG_PORT", 8088))
+# Bearer key a config push must present; unset means the endpoint accepts nothing.
+CONFIG_KEY = os.getenv("CONFIG_KEY", "")
 SSID = os.getenv("CIRCUITPY_WIFI_SSID")
 PASSWORD = os.getenv("CIRCUITPY_WIFI_PASSWORD")
 
@@ -128,16 +130,19 @@ def handle_control(listener, state, conf, apply):
         head, _, body = data.partition(b"\r\n\r\n")
         lines = head.decode().split("\r\n")
         method, path, _ = lines[0].split(" ", 2)
-        length = 0
+        headers = {}
         for line in lines[1:]:
             key, _, value = line.partition(":")
-            if key.strip().lower() == "content-length":
-                length = int(value.strip())
+            headers[key.strip().lower()] = value.strip()
+        length = int(headers.get("content-length", "0") or 0)
         while len(body) < length:
             n = conn.recv_into(buf)
             if not n:
                 break
             body += bytes(buf[:n])
+        if not cfgmod.authorized(headers.get("authorization", ""), CONFIG_KEY):
+            _reply(conn, 401, {"detail": "missing or wrong config key"})
+            return
         if path.startswith("/config"):
             if method == "GET":
                 _reply(conn, 200, {
