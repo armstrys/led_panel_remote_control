@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS content(
 );
 CREATE TABLE IF NOT EXISTS playlists(name TEXT PRIMARY KEY, items TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS assignments(
-    target TEXT PRIMARY KEY, playlist TEXT, brightness REAL, fade_ms INTEGER
+    target TEXT PRIMARY KEY, playlist TEXT, brightness REAL, fade_ms INTEGER,
+    poll_interval_ms INTEGER
 );
 CREATE TABLE IF NOT EXISTS devices(
     id TEXT PRIMARY KEY, width INTEGER, height INTEGER, rotation INTEGER,
@@ -49,6 +50,7 @@ class Store:
             con.executescript(SCHEMA)
             for statement in (  # columns added after these tables were first created
                 "ALTER TABLE assignments ADD COLUMN fade_ms INTEGER",
+                "ALTER TABLE assignments ADD COLUMN poll_interval_ms INTEGER",
                 "ALTER TABLE devices ADD COLUMN panel_width INTEGER",
                 "ALTER TABLE devices ADD COLUMN panel_height INTEGER",
                 "ALTER TABLE devices ADD COLUMN panel_rotations TEXT",
@@ -175,12 +177,14 @@ class Store:
         playlist: str | None,
         brightness: float | None,
         fade_ms: int | None,
+        poll_interval_ms: int | None = None,
     ) -> dict:
         current = self.get_assignment(target) or {}
         new = {
             "playlist": current.get("playlist"),
             "brightness": current.get("brightness"),
             "fade_ms": current.get("fade_ms"),
+            "poll_interval_ms": current.get("poll_interval_ms"),
         }
         if playlist is not None:
             new["playlist"] = playlist
@@ -188,19 +192,30 @@ class Store:
             new["brightness"] = brightness
         if fade_ms is not None:
             new["fade_ms"] = fade_ms
+        if poll_interval_ms is not None:
+            new["poll_interval_ms"] = poll_interval_ms
         with self._db() as con:
             con.execute(
-                "INSERT INTO assignments(target, playlist, brightness, fade_ms) VALUES (?,?,?,?)"
+                "INSERT INTO assignments(target, playlist, brightness, fade_ms, poll_interval_ms)"
+                " VALUES (?,?,?,?,?)"
                 " ON CONFLICT(target) DO UPDATE SET playlist=excluded.playlist,"
-                " brightness=excluded.brightness, fade_ms=excluded.fade_ms",
-                (target, new["playlist"], new["brightness"], new["fade_ms"]),
+                " brightness=excluded.brightness, fade_ms=excluded.fade_ms,"
+                " poll_interval_ms=excluded.poll_interval_ms",
+                (
+                    target,
+                    new["playlist"],
+                    new["brightness"],
+                    new["fade_ms"],
+                    new["poll_interval_ms"],
+                ),
             )
         return new
 
     def get_assignment(self, target: str) -> dict | None:
         with self._db() as con:
             row = con.execute(
-                "SELECT playlist, brightness, fade_ms FROM assignments WHERE target=?",
+                "SELECT playlist, brightness, fade_ms, poll_interval_ms"
+                " FROM assignments WHERE target=?",
                 (target,),
             ).fetchone()
         if not row:
@@ -209,6 +224,7 @@ class Store:
             "playlist": row["playlist"],
             "brightness": row["brightness"],
             "fade_ms": row["fade_ms"],
+            "poll_interval_ms": row["poll_interval_ms"],
         }
 
     # ---- devices ----

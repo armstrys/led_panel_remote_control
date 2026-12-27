@@ -100,6 +100,52 @@ def test_brightness_fade_is_per_device_and_moves_the_etag(client):
     assert bad.status_code == 422
 
 
+def test_poll_interval_is_per_device_and_defaults_to_the_server_setting(client):
+    client.get(MANIFEST, params=GEOM, headers=DEV)
+    other = MANIFEST.replace("scoreboard-1", "wall-b")
+    assert client.get(MANIFEST, params=GEOM, headers=DEV).json()["poll_interval_ms"] == 2000
+    assert client.get(other, params=GEOM, headers=DEV).json()["poll_interval_ms"] == 2000
+
+    # a slow wall polls rarely, the other keeps the default
+    client.put(
+        "/api/v1/assign/device:wall-b", json={"poll_interval_ms": 600000}, headers=PUB
+    )
+    assert client.get(other, params=GEOM, headers=DEV).json()["poll_interval_ms"] == 600000
+    assert client.get(MANIFEST, params=GEOM, headers=DEV).json()["poll_interval_ms"] == 2000
+
+    # partial update: a playlist change must not reset the cadence
+    client.put("/api/v1/assign/device:wall-b", json={"brightness": 0.3}, headers=PUB)
+    body = client.get(other, params=GEOM, headers=DEV).json()
+    assert (body["brightness"], body["poll_interval_ms"]) == (0.3, 600000)
+
+    # the floor keeps a board with no clip from polling in a tight loop
+    assert client.put(
+        "/api/v1/assign/device:wall-b", json={"poll_interval_ms": 0}, headers=PUB
+    ).status_code == 422
+
+
+def test_a_slow_polling_wall_is_not_reported_offline(client, settings):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+
+    client.put("/api/v1/assign/device:wall-b", json={"poll_interval_ms": 600000}, headers=PUB)
+    client.get(MANIFEST, params=GEOM, headers=DEV)  # the ordinary 2 s wall
+    client.get(MANIFEST.replace("scoreboard-1", "wall-b"), params=GEOM, headers=DEV)
+    two_min_ago = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat(
+        timespec="seconds"
+    )
+    con = sqlite3.connect(settings.db_path)
+    con.execute("UPDATE devices SET last_seen='2026-01-01T00:00:00+00:00'")
+    con.execute("UPDATE devices SET last_seen=? WHERE id='wall-b'", (two_min_ago,))
+    con.commit()
+    con.close()
+    # 2 min quiet: past the 60 s window, inside 2x the 10 min poll interval
+    slow = client.get("/api/v1/device/wall-b/preview").json()
+    assert slow["poll_interval_ms"] == 600000 and slow["online"] is True
+    assert slow["age_s"] > 60
+    assert client.get("/api/v1/device/scoreboard-1/preview").json()["online"] is False
+
+
 def test_multiple_publish_keys_and_device_allow_list(tmp_path):
     from fastapi.testclient import TestClient
 

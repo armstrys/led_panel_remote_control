@@ -34,7 +34,7 @@ async function load() {
     const list = document.getElementById('list');
     list.innerHTML = devices.map(d => `<li><a href="/preview/${encodeURIComponent(d.id)}"><b>${esc(d.id)}</b></a>
       <span class=dim>${d.width}x${d.height} &middot; ${esc(d.assignment ?? 'no assignment')}</span>
-      <span class=state data-age="${esc(d.last_seen)}"></span>
+      <span class=state data-age="${esc(d.last_seen)}" data-online="${d.online}"></span>
       <a class=thumb href="/preview/${encodeURIComponent(d.id)}">
         <img src="/api/v1/device/${encodeURIComponent(d.id)}/preview.png" alt=""
              style="aspect-ratio:${d.width}/${d.height}"
@@ -44,7 +44,7 @@ async function load() {
       const t = Date.parse(el.dataset.age);
       if (isNaN(t)) { el.textContent = 'never seen'; return; }
       const s = Math.max(0, (Date.now() - t) / 1000);
-      const online = s < 60;
+      const online = el.dataset.online === 'true';  // server knows this device's poll interval
       el.classList.toggle('off', !online);
       el.textContent = (online ? 'online' : 'offline') + ' · ' + AGE(s);
     });

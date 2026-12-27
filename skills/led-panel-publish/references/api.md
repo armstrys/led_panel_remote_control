@@ -58,6 +58,8 @@ Header: `If-None-Match: "<version>"`.
   strips quotes from `If-None-Match`. `304 Not Modified` when it matches.
 - `clip` may be `null` → display black.
 - `truncated: true` → frames were dropped to fit `max_clip_bytes`.
+- `poll_interval_ms` is a floor, not a schedule: the board only polls between
+  clips, so a 30 s playlist already polls every 30 s.
 - The poll also registers the device and refreshes its stored profile and
   `last_seen`.
 
@@ -117,12 +119,12 @@ durations.
 are unchanged:
 
 ```json
-{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000 }
+{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000, "poll_interval_ms": 60000 }
 ```
 
 Resolution: `device:{id}` → `default` → `clip: null`. Brightness resolves
 device override → default assignment → `BRIGHTNESS` env (1.0); fade likewise via
-`FADE_MS` (0).
+`FADE_MS` (0); poll interval via `POLL_INTERVAL_MS` (2000), floor 500 ms.
 
 ### `GET /api/v1/devices`
 

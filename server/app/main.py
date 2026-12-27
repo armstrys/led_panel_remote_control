@@ -29,6 +29,9 @@ class AssignBody(BaseModel):
     playlist: str | None = None
     brightness: float | None = Field(default=None, ge=0.0, le=1.0)
     fade_ms: int | None = Field(default=None, ge=0, le=3_600_000)
+    # 500 ms floor: with no clip assigned the client would otherwise poll in a
+    # tight loop
+    poll_interval_ms: int | None = Field(default=None, ge=500, le=3_600_000)
 
 
 def _strip_etag(value: str) -> str:
@@ -201,21 +204,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def preview_devices():
         """Public device list for the preview page: the same fields as the
         preview payload's `device` block, and no more."""
-        return [
-            {
-                "id": d["id"],
-                "width": d["width"],
-                "height": d["height"],
-                "panel_width": d["panel_width"],
-                "panel_height": d["panel_height"],
-                "panel_rotations": d["panel_rotations"],
-                "rotation": d["rotation"],
-                "mirror": d["mirror"],
-                "last_seen": d["last_seen"],
-                "assignment": d["assignment"],
-            }
-            for d in store.list_devices()
-        ]
+        out = []
+        for d in store.list_devices():
+            _, _, _, poll_interval_ms = manifest.resolve(store, settings, d["id"])
+            out.append(
+                {
+                    "id": d["id"],
+                    "width": d["width"],
+                    "height": d["height"],
+                    "panel_width": d["panel_width"],
+                    "panel_height": d["panel_height"],
+                    "panel_rotations": d["panel_rotations"],
+                    "rotation": d["rotation"],
+                    "mirror": d["mirror"],
+                    "last_seen": d["last_seen"],
+                    "assignment": d["assignment"],
+                    "online": preview.is_online(d["last_seen"], poll_interval_ms),
+                }
+            )
+        return out
 
     @app.get("/api/v1/device/{device_id}/preview")
     def preview_json(device_id: str):
@@ -344,7 +351,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if body.playlist is not None and store.get_playlist(body.playlist) is None:
             raise HTTPException(status_code=400, detail=f"unknown playlist {body.playlist}")
         result = store.put_assignment(
-            target, body.playlist, body.brightness, body.fade_ms
+            target,
+            body.playlist,
+            body.brightness,
+            body.fade_ms,
+            body.poll_interval_ms,
         )
         store.gc()
         return {"target": target, **result}

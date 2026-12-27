@@ -175,5 +175,6 @@ def test_preview_pages_need_no_token(client):
         "mirror",
         "last_seen",
         "assignment",
+        "online",
     }
     assert "max_clip_bytes" not in listing[0]

@@ -5,8 +5,10 @@ server/.venv/
 data/
 *.egg-info/
 .DS_Store
-skills/*-workspace/iteration-*/
-skills/*-workspace/runs/
+# skill eval workspace: generated runs, grades and benchmark output
+skills/*-workspace/*
+!skills/*-workspace/benchmark.md
+!skills/*-workspace/eval_harness.py
 
 # publisher state (content-id registry); local to a deployment
 tools/.publisher-registry.json
