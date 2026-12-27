@@ -97,4 +97,4 @@ To check actual pixels, download `clip.url`, unpack the `.zclip` (header layout 
 - **Errors are always `{"detail": "<string>"}`** — 400 validation, 401 missing token, 403 wrong scope, 404 unknown, 409 referenced content, 413 too large / storage full, 422 schema. Surface the string; don't guess the cause.
 - **Tokens**: `PUBLISH_TOKEN` writes and can also read manifests and assets; the board's device token is read-only. Never put the device token in a playlist or asset URL — send it as a header.
 - **Devices register themselves** on their first poll, so a brand-new device shows up in `/api/v1/devices` only after it has connected once.
-- **The board never writes its own flash**; clips live in a preallocated RAM buffer, so a reboot blanks the panel for a second or two and then restarts the clip from frame 0.
+- **Clips never touch the board's flash**: they live in a preallocated RAM buffer, so a reboot blanks the panel for a second or two and then restarts the clip from frame 0. The only thing kept in NVM is the small pushed config record (server_url / device_id / device_token), which is why a moved board stays moved.

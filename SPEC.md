@@ -220,7 +220,8 @@ Response `200`:
     "url": "/api/v1/assets/ab12....zclip",
     "frame_count": 12,
     "duration_ms": 1200
-  }
+  },
+  "migrate_url": null
 }
 ```
 
@@ -231,9 +232,13 @@ Because the board boots dark and ramps to the first manifest's brightness, a
 large `fade_ms` (e.g. 30000) gives a gentle wake-up sequence.
 `truncated` is `true` when frames/items were dropped to fit `max_clip_bytes`
 (server logs a warning; client may ignore the field).
+`migrate_url` is a one-shot server move (§7.5): the manifest poll that carries
+it also clears it, so the next manifest has `null` again. A preview of the wall
+never takes it.
 
 **ETag semantics:** `version` is a hash of the *resolved manifest* — clip hash,
-brightness, poll_interval_ms. Changing any of them changes `version`. The
+brightness, fade_ms, poll_interval_ms, truncated, migrate_url. Changing any of
+ them changes `version`. The
 `ETag` response header is the quoted form `"<version>"`; the client echoes that
 quoted string in `If-None-Match`; the server strips quotes before comparing and
 returns `304 Not Modified` on match. `version` in the JSON body is unquoted.
@@ -320,9 +325,34 @@ interval. The floor exists because a device with no clip polls in a loop.
 
 Resolution: `device:{id}` → `default`. If neither resolves, `clip: null`.
 
-#### `GET /api/v1/devices`
+#### `GET /api/v1/devices` · `DELETE /api/v1/devices/{device_id}`
 
 Registered devices: id, last geometry, tags-free profile, last_seen, assignment.
+`DELETE` drops the row and its `device:{id}` assignment (`404` if unknown).
+
+#### `POST /api/v1/devices/{device_id}/migrate`
+
+Body `{ "server_url": "http://host:port" }` (http/https, ≤ 200 chars), publish
+scope. Queues a one-shot move that the device's next manifest carries as
+`migrate_url`; the board switches host, clears its ETag and saves it to NVM.
+This is the supported way to point a board at another server; the board's own
+LAN config port requires its `CONFIG_KEY` (§7.5).
+
+#### `GET /api/v1/assignments` · `DELETE /api/v1/assign/{target}`
+
+Every assignment (`target`, `playlist`, `brightness`, `fade_ms`,
+`poll_interval_ms`) and a way to clear one. Publish scope.
+
+#### `GET /api/v1/content/{content_id}/thumb.png`
+
+First frame of the content as a PNG thumbnail, publish scope.
+
+#### `GET /manage`
+
+Self-contained browser dashboard (content, playlists, devices, assignments).
+Served unauthenticated like `/` and `/preview/{id}`: it is a shell that asks the
+visitor for a publish key and keeps it in `sessionStorage`, so the only thing an
+anonymous request can read is the empty form.
 
 #### `GET /api/v1/device/{device_id}/preview` · `preview.png` · `preview.gif`
 

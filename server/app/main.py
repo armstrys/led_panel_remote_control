@@ -172,7 +172,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         profile = _profile(width, height, rotation, mirror, panel_width, panel_height, panel_rotations)
         budget = min(max_clip_bytes or settings.max_clip_bytes, settings.max_clip_bytes)
         store.upsert_device(device_id, profile, budget)
-        body = manifest.build(store, settings, device_id, profile, budget)
+        body = manifest.build(
+            store, settings, device_id, profile, budget, store.take_migrate(device_id)
+        )
         etag = f'"{body["version"]}"'
         if if_none_match and _strip_etag(if_none_match) == body["version"]:
             return Response(status_code=304, headers={"ETag": etag})

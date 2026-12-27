@@ -48,3 +48,15 @@ def test_migrate_validates_the_url(client):
     ):
         r = client.post(f"/api/v1/devices/{DEVICE}/migrate", json=bad, headers=PUB)
         assert r.status_code in (400, 422), bad
+
+
+def test_a_preview_does_not_swallow_the_pending_move(client):
+    register(client)
+    client.post(
+        f"/api/v1/devices/{DEVICE}/migrate",
+        json={"server_url": "http://192.168.1.9:8090"},
+        headers=PUB,
+    )
+    assert client.get(f"/api/v1/device/{DEVICE}/preview").status_code == 200
+    manifest = client.get(f"/api/v1/device/{DEVICE}/manifest", params=GEOM, headers=DEV)
+    assert manifest.json()["migrate_url"] == "http://192.168.1.9:8090"

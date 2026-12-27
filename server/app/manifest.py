@@ -105,6 +105,7 @@ def build(
     device_id: str,
     profile: render.Profile,
     max_clip_bytes: int,
+    migrate_url: str | None = None,
 ) -> dict:
     playlist, brightness, fade_ms, poll_interval_ms = resolve(
         store, settings, device_id
@@ -118,8 +119,9 @@ def build(
         "fade_ms": fade_ms,
         "truncated": truncated,
         "clip": clip,
-        # one-shot: queued by POST /api/v1/devices/{id}/migrate, handed out once
-        "migrate_url": store.take_migrate(device_id),
+        # one-shot: queued by POST /api/v1/devices/{id}/migrate; the caller takes
+        # it, so a preview of the wall cannot swallow a pending move
+        "migrate_url": migrate_url,
     }
     version = _sha(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode())
     return {"version": version, **payload}
