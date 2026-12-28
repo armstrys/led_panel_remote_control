@@ -10,26 +10,23 @@ Colours are authored as RGB332 levels through `lvl()` (from countdown_tall): the
 server gamma-corrects with 2.6 before quantizing, so byte values land dark.
 
 Three screens:
-  render_countdown()  NEW YEAR / 2027, a hero number, the unit word, the clock
-  render_newyear()    HAPPY NEW YEAR with a firework band
+  render_countdown()  label / target year, a hero number, the unit word, the clock
+  render_reached()    the label with a firework band once the target passes
   render_gamecast()   away and home scores, clock, field strip, win probability
 """
 
 from __future__ import annotations
 
-import sys
+import argparse
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import numpy as np
+from countdown import parse_target
 from countdown_tall import lvl
 from nflgamecast import Game, Team, hexcolor, lift
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 128, 64
-
-TZ = ZoneInfo("America/Los_Angeles")
-TARGET = datetime(2027, 1, 1, 0, 0, 0, tzinfo=TZ)
 
 WHITE = lvl(7, 7, 3)
 SOFT = lvl(5, 6, 3)
@@ -134,8 +131,8 @@ def gtext(img: Image.Image, x: int, y: int, s: str, size: int, top, bot) -> int:
     return w
 
 
-def remaining(now: datetime) -> tuple[int, int, int]:
-    total = max(0, int((TARGET - now).total_seconds()))
+def remaining(now: datetime, target: datetime) -> tuple[int, int, int]:
+    total = max(0, int(target.timestamp() - now.timestamp()))
     days, rest = divmod(total, 86400)
     hours, rest = divmod(rest, 3600)
     return days, hours, rest // 60
@@ -159,13 +156,19 @@ def burst(img: Image.Image, cx: int, cy: int, radius: int, hue) -> None:
     d.rectangle([cx - 1, cy - 1, cx + 1, cy + 1], fill=WHITE)
 
 
-def render_countdown(now: datetime | None = None) -> Image.Image:
-    now = now or datetime.now(TZ)
-    if now >= TARGET:
-        return render_newyear()
+def render_countdown(
+    now: datetime | None = None,
+    target: datetime | None = None,
+    label: str = "",
+) -> Image.Image:
+    if target is None:
+        raise ValueError("target is required")
+    now = now or datetime.now(target.tzinfo)
+    if target.timestamp() - now.timestamp() <= 0:
+        return render_reached(label)
     trace_reset()
 
-    days, hours, minutes = remaining(now)
+    days, hours, minutes = remaining(now, target)
     if days > 0:
         hero, unit, sub = (
             str(days),
@@ -184,9 +187,10 @@ def render_countdown(now: datetime | None = None) -> Image.Image:
     img = Image.new("RGB", (W, H), (0, 0, 0))
     d = ImageDraw.Draw(img)
 
-    # header rule: the event on the left, the year on the right
-    text(img, 2, 2, "NEW YEAR", size=12, fill=SOFT)
-    text(img, W - 2, 2, "2027", size=12, fill=CYAN, align="r")
+    # header rule: the label on the left, the target year on the right
+    if label:
+        text(img, 2, 2, label, size=fit(label, 12, max_width=96, min_size=8), fill=SOFT)
+    text(img, W - 2, 2, str(target.year), size=12, fill=CYAN, align="r")
 
     # everything else starts below the header: top = 14 leaves the 10 px header
     # band plus a 3 px gutter, and the bottom bar takes the last 6
@@ -217,11 +221,19 @@ def render_countdown(now: datetime | None = None) -> Image.Image:
     return img
 
 
-def render_newyear() -> Image.Image:
+def render_reached(label: str = "") -> Image.Image:
     trace_reset()
     img = Image.new("RGB", (W, H), (0, 0, 0))
-    text(img, W // 2, 2, "HAPPY", size=14, fill=GOLD, align="c")
-    text(img, W // 2, 19, "NEW YEAR", size=fit("NEW YEAR", 26), fill=WHITE, align="c")
+    if label:
+        text(
+            img,
+            W // 2,
+            19,
+            label,
+            size=fit(label, 26, max_width=W - 8),
+            fill=WHITE,
+            align="c",
+        )
     burst(img, 20, 53, 12, (7, 1, 3))  # magenta
     burst(img, 52, 56, 13, (1, 2, 3))  # blue
     burst(img, 84, 52, 14, (7, 6, 0))  # gold
@@ -355,28 +367,42 @@ def demo() -> Game:
     )
 
 
-def render(now: datetime | None = None) -> Image.Image:
+def render(
+    now: datetime | None = None,
+    target: datetime | None = None,
+    label: str = "",
+) -> Image.Image:
     """What the wall shows right now: countdown until the target, then the card.
 
-    The sim tool calls `render(now)` on any renderer module; the three 128x64
-    screens are picked explicitly via `--screen` there, because they are not one
-    thing that happens to change over time.
+    The sim tool calls `render(now, target, label)` on any renderer module; the
+    three 128x64 screens are picked explicitly via `--screen` there, because
+    they are not one thing that happens to change over time.
     """
-    return render_countdown(now)
+    return render_countdown(now, target, label)
 
 
 def main() -> int:
-    which = sys.argv[1] if len(sys.argv) > 1 else "all"
-    out = sys.argv[2] if len(sys.argv) > 2 else "/tmp/wall4"
+    ap = argparse.ArgumentParser()
+    ap.add_argument("which", nargs="?", default="all", choices=("all", "countdown", "reached", "gamecast"))
+    ap.add_argument("out", nargs="?", default="/tmp/wall4")
+    ap.add_argument("--target", default=None, help="ISO8601 target with UTC offset")
+    ap.add_argument("--label", default="", help="event label for the countdown/reached screens")
+    ap.add_argument("--tz", default=None, help="IANA timezone for a naive --target")
+    a = ap.parse_args()
+    target = None
+    if a.which in ("all", "countdown"):
+        if not a.target:
+            ap.error("--target is required for countdown screens")
+        target = parse_target(a.target, a.tz)
     made = {}
-    if which in ("all", "countdown"):
-        made["countdown"] = render_countdown()
-    if which in ("all", "happy"):
-        made["happy"] = render_newyear()
-    if which in ("all", "gamecast"):
+    if a.which in ("all", "countdown"):
+        made["countdown"] = render_countdown(target=target, label=a.label)
+    if a.which in ("all", "reached"):
+        made["reached"] = render_reached(a.label)
+    if a.which in ("all", "gamecast"):
         made["gamecast"] = render_gamecast()
     for name, img in made.items():
-        path = f"{out}-{name}.png"
+        path = f"{a.out}-{name}.png"
         img.save(path)
         print("wrote", path)
     return 0

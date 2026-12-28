@@ -44,13 +44,14 @@ playlist (currently `idle`: one black frame).
 | 1000 | manual pick on `/manage` (server claim) | permanent | a human is holding the wall; **Resume automatic** clears it |
 | 200 | one-off card (`card.py --minutes N`) | minutes | a human just asked for this |
 | 100 | live gamecast | 90 s, renewed | a game in progress beats everything ambient |
-| 80 | countdown / date-driven event | 120 s, renewed | steps aside 6 h after midnight |
+| 80 | date-driven event (countdown starter) | 120 s, renewed | withdraws `--grace-min` after its target (default 0) |
 | 30 | ambient (clock, weather, sunrise, uptime) | 120 s, renewed | always-on background |
 
-Higher wins. A gamecast preempts the countdown; when the game goes final the
-gamecast withdraws its claim, and the switchboard falls back to the countdown
-within one tick. When the countdown's grace period ends it withdraws too, and
-the wall drops to `idle` until something else claims it.
+Higher wins. A gamecast preempts a date-driven countdown; when the game goes
+final the gamecast withdraws its claim, and the switchboard falls back to the
+next winner (or its `--fallback` playlist) within one tick. A countdown starter
+withdraws once its target plus grace has passed, so the wall drops to whatever
+is next.
 
 ### Adding a service
 
@@ -74,8 +75,8 @@ watch (a letterform sliced by dead glass reads as a fault, not a style).
 
 | screen | composition |
 |---|---|
-| `render_countdown()` | `NEW YEAR` / `2027` header, hero number (amber→red gradient), unit word in mint, clock, a colour bar for the passing hour |
-| `render_newyear()` | `HAPPY` / `NEW YEAR` centred, a band of four fireworks (magenta, blue, gold, mint) |
+| `render_countdown(now, target, label)` | `label` / target year header, hero number (amber→red gradient), unit word in mint, clock, a colour bar for the passing hour |
+| `render_reached(label)` | `label` centred, a band of four fireworks (magenta, blue, gold, mint) |
 | `render_gamecast()` | team + win % on each side, clock centred, the two scores as the hero, down & distance between them, green field strip, win-prob bar |
 
 `TURF = lvl(0, 4, 0)`: blue must be exactly 0 or grass reads teal — blue has
@@ -83,7 +84,7 @@ only 4 levels in RGB332.
 
 Live samples: `samples4.py` registers the viewer geometry (128×64, panel 32×64)
 and publishes three standalone playlists plus a reel. It also makes a **stand-in
-device row per design** (`wall4-countdown`, `wall4-newyear`, `wall4-gamecast`) —
+device row per design** (`wall4-countdown`, `wall4-reached`, `wall4-gamecast`) —
 the viewer shows one clip per device, so separate rows are how you see them all
 at once on the index page (which now draws a thumbnail per row).
 
@@ -107,7 +108,7 @@ The bigger canvas buys a fourth stack of text and a palette that isn't just
 "white + one accent":
 
 - `countdown_tall.py` — gradient-filled hero number (amber→red), hue-ramped
-  top strip, mint unit word, cyan year, a green→amber→red progress bar for the
+  top strip, mint unit word, target year, a green→amber→red progress bar for the
   passing hour, faint blue wash behind the header.
 - `gamecast_tall.py` — team-colour rows (bar + abbr + big score in the club
   hue), a blended chroma divider, a darkened club-colour band for the clock in
@@ -144,8 +145,8 @@ Contact sheet: `screens-4panel.png` (countdown ×4 states + gamecast).
 |---|---|
 | `claims.py` | claim files, expiry, priority winner |
 | `switchboard.py` | sole assigner; reads claims, assigns on change |
-| `countdown.py` | New Year countdown renderer (days / hours / minutes) |
-| `countdown_loop.py` | countdown service: publish + claim |
+| `countdown.py` | generic countdown renderer (caller target + label; days / hours / minutes) |
+| `countdown_loop.py` | countdown starter: publish + claim (`--target`, `--label`, `--level`) |
 | `nflgamecast.py` | ESPN NFL → 64×64 gamecast renderer |
 | `gamecast_loop.py` | NFL gamecast service: publish + claim, withdraws at final |
 | `card.py` | one-off titled card with a timed claim |
@@ -155,8 +156,9 @@ Contact sheet: `screens-4panel.png` (countdown ×4 states + gamecast).
 
 ## Writing your own service
 
-This repo is the spec and generic toolkit. It ships the test/example services
-(`countdown*`, `nflgamecast`, `card`) and starters (`publish.py`, `claims.py`,
+This repo is the spec and generic toolkit. It ships starter/example services
+(`countdown*` parameterized by caller-supplied target + label, `countdown_loop`
+adds `--level`; `nflgamecast`, `card`) and starters (`publish.py`, `claims.py`,
 `switchboard.py`); a production service implementation can live in its own
 repository and import those modules (put `tools/wall/` on `sys.path`). The
 switchboard treats it like any other claimant. Reusable layout, logo and
@@ -166,23 +168,24 @@ publisher knowledge lives in `skills/led-panel-publish/`
 
 ## systemd (user)
 
-The generic units are checked in under [`deploy/`](deploy/) and point
+The one generic unit is checked in under [`deploy/`](deploy/) and points
 `WorkingDirectory` at this repo's `tools/wall/`:
 
 ```
 led-panel-server.service  server on :8090
 led-switchboard.service   switchboard.py --device probe --interval 5 --fallback idle
-led-countdown.service     countdown_loop.py --playlist countdown --interval 10 --hold-ms 5000
 ```
 
-Both services read `~/.secrets/led-wall.env` (`LED_SERVER` / `LED_PUBLISH_TOKEN`,
-with `SERVER_URL` / `PUBLISH_TOKEN` also accepted); the server reads
-`~/.secrets/led-panel.env`. `switchboard.py` mirrors local service claims to the
-server claims table so `/manage` can show who wants the wall and honour a human
-manual claim (priority 1000, permanent). A service's own unit belongs with that
-implementation; point it at `tools/wall/` rather than copying the toolkit, and
-use `Restart=on-failure` for a loop that exits 0 at a final (see
-`skills/led-panel-publish/references/publishers.md`).
+`led-switchboard.service` reads `~/.secrets/led-wall.env` (`LED_SERVER` /
+`LED_PUBLISH_TOKEN`, with `SERVER_URL` / `PUBLISH_TOKEN` also accepted); the
+server reads `~/.secrets/led-panel.env`. `switchboard.py` mirrors local service
+claims to the server claims table so `/manage` can show who wants the wall and
+honour a human manual claim (priority 1000, permanent). Service units (including
+the countdown starter) belong with their implementation and their caller's
+`--target`/`--label`/`--level`; copy + edit the example in
+[`deploy/README.md`](deploy/README.md), point it at `tools/wall/` rather than
+copying the toolkit, and use `Restart=on-failure` for a loop that exits 0 at a
+final (see `skills/led-panel-publish/references/publishers.md`).
 
 ## Still missing (deliberate)
 

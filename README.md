@@ -36,9 +36,9 @@ bench/           blit_bench.py (fps gate), net_probe.py (bare-MCU probe)
 client/          what goes on CIRCUITPY: code.py, net.py, palette.py, config.py
 tools/           deploy_client.sh, push_config.py, gen_palette.py, testcard.py, demo.py,
                  preview.py, publisher.py, commission.py
-tools/wall/      generic toolkit + test services: claims, switchboard, publish,
-                 countdown, one-off cards, deploy/ (systemd units for the
-                 generic services)
+tools/wall/      generic toolkit + starter/example services: claims, switchboard,
+                 publish, parameterized countdown starter, one-off cards,
+                 deploy/ (generic switchboard systemd unit)
 previews/        PNG/GIF renders of what the wall should show (regenerate with preview.py)
 ```
 

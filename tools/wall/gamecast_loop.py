@@ -36,7 +36,7 @@ def run(
             else:
                 # Claim every tick (TTL) so the wall keeps this playlist while
                 # the game is live; publish without assigning - switchboard.py
-                # owns assignment, so the countdown can resume when we go quiet.
+                # owns assignment, so the next service can resume when we go quiet.
                 claim(
                     "gamecast", playlist, PRIORITY, TTL_S, note=f"{team} {game.state}"
                 )

@@ -81,8 +81,8 @@ while True:
 ## Settling on a final board without a restart loop
 
 A game-day service should hold its final scoreboard for a while, then **step
-aside and exit 0** so the switchboard falls back to the countdown/ambient
-wall. Two guards make that safe under systemd:
+aside and exit 0** so the switchboard falls back to the next winner or its
+ambient/`--fallback` playlist. Two guards make that safe under systemd:
 
 ```python
 saw_live = False

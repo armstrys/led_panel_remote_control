@@ -60,11 +60,13 @@ def upload(client: httpx.Client, path: str, name: str) -> str:
 
 
 def main() -> int:
+    target = _at("2030-06-01T12:00:00+00:00")
+    label = "LAUNCH"
     frames = [
-        ("countdown-days", wall4.render_countdown()),
-        ("countdown-hours", wall4.render_countdown(_at("2026-12-31T22:30:00-08:00"))),
-        ("countdown-minutes", wall4.render_countdown(_at("2026-12-31T23:45:00-08:00"))),
-        ("happy-new-year", wall4.render_newyear()),
+        ("countdown-days", wall4.render_countdown(_at("2030-05-20T12:00:00+00:00"), target, label)),
+        ("countdown-hours", wall4.render_countdown(_at("2030-06-01T07:30:00+00:00"), target, label)),
+        ("countdown-minutes", wall4.render_countdown(_at("2030-06-01T11:45:00+00:00"), target, label)),
+        ("countdown-reached", wall4.render_reached(label)),
         ("gamecast", wall4.render_gamecast()),
     ]
 
@@ -89,7 +91,7 @@ def main() -> int:
 
         singles = {
             "wall4-countdown": "countdown-days",
-            "wall4-newyear": "happy-new-year",
+            "wall4-reached": "countdown-reached",
             "wall4-gamecast": "gamecast",
         }
         for playlist, name in singles.items():
@@ -125,7 +127,7 @@ def main() -> int:
         # own stand-in row: the index page then lists all of them at once
         samples = {
             "wall4-countdown": "wall4-countdown",
-            "wall4-newyear": "wall4-newyear",
+            "wall4-reached": "wall4-reached",
             "wall4-gamecast": "wall4-gamecast",
         }
         for device, playlist in samples.items():

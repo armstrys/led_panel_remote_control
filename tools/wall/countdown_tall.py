@@ -1,5 +1,6 @@
-"""New Year countdown for the 4-panel vertical wall (64x128).
+"""Countdown clock for the 4-panel vertical wall (64x128).
 
+Caller supplies the target and label — there is no built-in date or event.
 Bigger format, more colour: a gradient-filled hero number, a hue-ramped header
 strip, a coloured unit word, and a progress bar that runs green -> amber -> red.
 The background carries a faint blue wash at the top so the top panel is not a
@@ -14,16 +15,15 @@ light.
 
 from __future__ import annotations
 
+import argparse
 import sys
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import numpy as np
+from countdown import parse_target
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 64, 128
-TZ = ZoneInfo("America/Los_Angeles")
-TARGET = datetime(2027, 1, 1, 0, 0, 0, tzinfo=TZ)
 GAMMA = 2.6
 
 
@@ -135,8 +135,8 @@ def fit(s: str, max_size: int, max_width: int = 62, min_size: int = 10) -> int:
     return size
 
 
-def remaining(now: datetime) -> tuple[int, int, int]:
-    total = max(0, int((TARGET - now).total_seconds()))
+def remaining(now: datetime, target: datetime) -> tuple[int, int, int]:
+    total = max(0, int(target.timestamp() - now.timestamp()))
     days, rest = divmod(total, 86400)
     hours, rest = divmod(rest, 3600)
     return days, hours, rest // 60
@@ -172,8 +172,14 @@ def burst(
     d.rectangle([cx - 1, cy - 1, cx + 2, cy + 2], fill=WHITE)
 
 
-def render(now: datetime | None = None) -> Image.Image:
-    now = now or datetime.now(TZ)
+def render(
+    now: datetime | None = None,
+    target: datetime | None = None,
+    label: str = "",
+) -> Image.Image:
+    if target is None:
+        raise ValueError("target is required")
+    now = now or datetime.now(target.tzinfo)
     img = Image.new("RGB", (W, H), (0, 0, 0))
     d = ImageDraw.Draw(img)
 
@@ -183,16 +189,18 @@ def render(now: datetime | None = None) -> Image.Image:
         d.line([(0, y), (W - 1, y)], fill=lvl(0, 0, 1.0 * (1 - t) * 0.9))
     sprite(img, STRIP)
 
-    if now >= TARGET:
-        text(img, W // 2, 12, "HAPPY", size=18, fill=lvl(7, 5, 0))
-        text(img, W // 2, 34, "NEW", size=fit("NEW", 32), fill=WHITE)
-        text(img, W // 2, 68, "YEAR", size=fit("YEAR", 32), fill=WHITE)
+    if target.timestamp() - now.timestamp() <= 0:
+        if label:
+            text(img, W // 2, 10, label, size=fit(label, 18), fill=lvl(7, 5, 0))
+        text(img, W // 2, 32, "0", size=fit("0", 52), fill=WHITE)
+        text(img, W // 2, 74, "MINUTES", size=fit("MINUTES", 22), fill=WHITE)
         burst(img, 32, 112, 22, MAGENTA)
         return img
 
-    days, hours, minutes = remaining(now)
-    text(img, W // 2, 10, "NEW YEAR", size=13, fill=SOFT)
-    text(img, W // 2, 27, "2027", size=11, fill=CYAN)
+    days, hours, minutes = remaining(now, target)
+    if label:
+        text(img, W // 2, 10, label, size=fit(label, 13), fill=SOFT)
+    text(img, W // 2, 27, str(target.year), size=11, fill=CYAN)
 
     if days > 0:
         hero, unit, sub = (
@@ -233,12 +241,21 @@ def render(now: datetime | None = None) -> Image.Image:
 
 
 def main() -> int:
-    out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/countdown-tall.png"
-    now = datetime.now(TZ)
-    render(now).save(out)
-    days, hours, minutes = remaining(now)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", nargs="?", default="/tmp/countdown-tall.png")
+    ap.add_argument("--target", required=True, help="ISO8601 target with UTC offset")
+    ap.add_argument("--label", default="", help="event label above the year")
+    ap.add_argument("--tz", default=None, help="IANA timezone for a naive --target")
+    a = ap.parse_args()
+    try:
+        target = parse_target(a.target, a.tz)
+    except ValueError as exc:
+        ap.error(str(exc))
+    now = datetime.now(target.tzinfo)
+    render(now, target, a.label).save(a.out)
+    days, hours, minutes = remaining(now, target)
     print(f"{now:%Y-%m-%d %H:%M %Z} -> {days}d {hours:02d}:{minutes:02d}")
-    print("wrote", out)
+    print("wrote", a.out)
     return 0
 
 
