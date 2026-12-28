@@ -7,11 +7,12 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/projects/led_panel_remote_control/tools/wall
 EnvironmentFile=%h/.secrets/led-wall.env
-# basketball_gamecast.py must live in tools/wall next to the other services;
-# see deploy/README.md. Run only the tracked repo copy.
+# basketball_gamecast.py holds a final for --final-hold then exits 0; a
+# start after the game is already final exits without claiming. Always-restart
+# would bounce the wall every tick, so only restart on a real failure.
 ExecStart=/usr/bin/env uv run --with httpx --with pillow --with numpy python basketball_gamecast.py --league womens-college-basketball --device probe --playlist basketball
-Restart=always
-RestartSec=5
+Restart=on-failure
+RestartSec=10
 
 [Install]
 WantedBy=default.target

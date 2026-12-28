@@ -415,6 +415,15 @@ that mutates state. Same footing as the board's `/config` endpoint (§7.5).
 The preview routes ignore an `Authorization` header entirely — sending one
 changes nothing.
 
+**Decision (PR #20 / #21):** the same reasoning applies to the inventory the
+`/manage` page reads when the board is off, so `GET /api/v1/content`,
+`GET /api/v1/content/{id}/thumb.png`, `GET /api/v1/playlists`,
+`GET /api/v1/assignments` and `GET /api/v1/claims` are deliberately public
+read-only too. They expose only inventory names/counts/ids/thumbnail bytes — no
+tokens, no secrets, no mutation. Everything that writes (upload, playlist
+PUT/DELETE, assign, claims PUT/DELETE, device delete, content delete) stays
+publish-scoped.
+
 ## 6. Server storage, rendering, and GC
 
 - Data under `DATA_DIR`: `data.db` (sqlite), `sources/` (originals),
