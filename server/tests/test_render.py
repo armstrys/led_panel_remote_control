@@ -104,6 +104,22 @@ def test_quarter_turn_grid_axes_swap_for_four_in_a_row():
     )
 
 
+def test_two_panels_90_90_matches_variant_e_canvas():
+    """The board's real 64x64 mounting, pinned against the transform confirmed
+    on glass: slice into two viewer columns; panel 1 CCW then 180 (= CW), panel
+    2 CW; stack into the native buffer."""
+    viewer = (np.arange(64 * 64) % 251).astype(np.uint8).reshape(64, 64)
+    left, right = viewer[:, :32], viewer[:, 32:]
+    top = np.rot90(np.rot90(left, 1), 2)   # panel 1: CCW, then 180 to undo old flip
+    bottom = np.rot90(right, -1)           # panel 2: CW
+    expected = np.vstack([top, bottom])
+    profile = render.Profile(64, 64, 0, False, 64, 32, (90, 90))
+    got = render.orient_panels(viewer, profile)
+    assert got.shape == (64, 64)
+    assert np.array_equal(got, expected)
+    assert np.array_equal(render.unorient_panels(got, profile), viewer)
+
+
 def test_mixed_quarter_turn_on_rectangular_panels_is_rejected():
     import pytest
 

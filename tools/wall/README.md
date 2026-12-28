@@ -92,6 +92,8 @@ The real board declares the native strip and per-panel mounting axis:
 `PANEL_ROTATIONS="90,90,90,90"` (all four mounted on their side) — the server
 swaps the viewer grid to the 128×64 surface. `panel_mounting` is accepted as an
 alias for `panel_rotations` and `tools/commission.py` prints the exact lines.
+For the two-panel 64×64 wall, the declared mounting is `PANEL_ROTATIONS="90,90"`;
+the renderer no longer needs the publisher-side pre-distortion (`unwarp`).
 The stand-in row below is still useful for previewing without the hardware.
 
 ## The 4-panel vertical wall (64×128)
@@ -143,7 +145,10 @@ Contact sheet: `screens-4panel.png` (countdown ×4 states + gamecast).
 | `countdown.py` | New Year countdown renderer (days / hours / minutes) |
 | `countdown_loop.py` | countdown service: publish + claim |
 | `nflgamecast.py` | ESPN NFL → 64×64 gamecast renderer |
-| `gamecast_loop.py` | gamecast service: publish + claim, withdraws at final |
+| `gamecast_loop.py` | NFL gamecast service: publish + claim, withdraws at final |
+| `basketball_gamecast.py` | ESPN basketball gamecast service (64×64); final-hold + `saw_live` guard, exits 0 |
+| `templates/basketball_gamecast.py` | basketball scoreboard template (fetch/render) |
+| `logos.py` | team crest prep: crop, centre, pre-invert gamma, hard alpha, dark variant |
 | `card.py` | one-off titled card with a timed claim |
 | `publish.py` | upload + playlist (+ optional assign) + stale cleanup |
 | `preview.py`, `sim.py` | what the board is served / what the wall will look like |
@@ -167,8 +172,10 @@ All three read `~/.secrets/led-wall.env` (`LED_SERVER` / `LED_PUBLISH_TOKEN`,
 with `SERVER_URL` / `PUBLISH_TOKEN` also accepted); the server reads
 `~/.secrets/led-panel.env`. `switchboard.py` mirrors local service claims to the
 server claims table so `/manage` can show who wants the wall and honour a human
-manual claim (priority 1000, permanent). See `deploy/README.md` for install
-steps and the basketball renderer caveat.
+manual claim (priority 1000, permanent). `led-basketball.service` uses
+`Restart=on-failure`: the service holds a final for `--final-hold`, then exits
+0 (and a start after the game is already final exits without claiming). See
+`deploy/README.md` for install and cutover steps.
 
 ## Still missing (deliberate)
 

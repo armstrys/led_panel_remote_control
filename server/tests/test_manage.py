@@ -54,6 +54,21 @@ def test_manage_page_does_not_expose_write_routes_without_a_token(client):
     assert client.put("/api/v1/claims/manual", json={"playlist": "p"}).status_code == 401
 
 
+def test_public_read_routes_expose_inventory_only(client):
+    cid = upload(client, png(rgb(64, 32))).json()["id"]
+    client.put("/api/v1/playlists/p", json={"items": [{"content_id": cid}]}, headers=PUB)
+    client.put("/api/v1/assign/default", json={"playlist": "p", "brightness": 0.5}, headers=PUB)
+    content = client.get("/api/v1/content").json()[0]
+    assert set(content) == {"id", "name", "frame_count", "created_at"}
+    playlist = client.get("/api/v1/playlists").json()[0]
+    assert set(playlist) == {"name", "items"}
+    assignment = client.get("/api/v1/assignments").json()[0]
+    assert set(assignment) == {
+        "target", "playlist", "brightness", "fade_ms", "poll_interval_ms"
+    }
+    assert client.get("/api/v1/claims").json() == []
+
+
 def test_assignments_can_be_listed_and_cleared(client):
     geom = {"width": 64, "height": 32, "rotation": 0, "mirror": 0}
     client.get("/api/v1/device/scoreboard-1/manifest", params=geom, headers=DEV)
