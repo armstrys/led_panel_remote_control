@@ -46,8 +46,6 @@ Header: `If-None-Match: "<version>"`.
 {
   "version": "9f3c…",
   "poll_interval_ms": 2000,
-  "brightness": 0.75,
-  "fade_ms": 30000,
   "truncated": false,
   "missing": 0,
   "clip": {
@@ -60,8 +58,8 @@ Header: `If-None-Match: "<version>"`.
 }
 ```
 
-- `version` hashes the resolved manifest (clip hash, brightness, fade_ms,
-  poll_interval_ms, truncated). The `ETag` header is the quoted form; the server
+- `version` hashes the resolved manifest (clip hash, poll_interval_ms,
+  truncated, missing, migrate_url). The `ETag` header is the quoted form; the server
   strips quotes from `If-None-Match`. `304 Not Modified` when it matches.
 - `clip` may be `null` → display black.
 - `truncated: true` → frames were dropped to fit `max_clip_bytes`.
@@ -73,6 +71,9 @@ Header: `If-None-Match: "<version>"`.
   NVM.
 - `poll_interval_ms` is a floor, not a schedule: the board only polls between
   clips, so a 30 s playlist already polls every 30 s.
+- There is no `brightness`/`fade_ms`: dim by authoring at a lower RGB332 level
+  before upload (`scripts/dim.py`), and make a wake-up an animated clip whose
+  frames ramp the level.
 - The poll also registers the device and refreshes its stored profile and
   `last_seen`.
 
@@ -138,12 +139,13 @@ Non-empty `items`, existing content ids, positive durations.
 are unchanged:
 
 ```json
-{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000, "poll_interval_ms": 60000 }
+{ "playlist": "scores", "poll_interval_ms": 60000 }
 ```
 
-Resolution: `device:{id}` → `default` → `clip: null`. Brightness resolves
-device override → default assignment → `BRIGHTNESS` env (1.0); fade likewise via
-`FADE_MS` (0); poll interval via `POLL_INTERVAL_MS` (2000), floor 500 ms.
+Resolution: `device:{id}` → `default` → `clip: null`. Poll interval resolves
+device override → default assignment → `POLL_INTERVAL_MS` env (2000), floor
+500 ms. The body has no `brightness`/`fade_ms` fields; dimming lives in the
+authored content (RGB332 level space).
 
 ### `GET /api/v1/devices`
 
@@ -169,9 +171,8 @@ board's LAN config port requires its own `CONFIG_KEY` (see the repo README).
 
 ### `GET /api/v1/assignments` · `DELETE /api/v1/assign/{target}`
 
-List every assignment (`target`, `playlist`, `brightness`, `fade_ms`,
-`poll_interval_ms`) and clear one. `GET` is public read-only; `DELETE` needs
-publish scope.
+List every assignment (`target`, `playlist`, `poll_interval_ms`) and clear one.
+`GET` is public read-only; `DELETE` needs publish scope.
 
 ### `GET /api/v1/claims` · `PUT /api/v1/claims/{name}` · `DELETE /api/v1/claims/{name}`
 
@@ -205,5 +206,5 @@ for a publish key only to edit and keeps it in `sessionStorage`),
 ## Server env
 
 `PORT`, `DATA_DIR`, `PUBLISH_TOKEN`, `DEVICE_TOKEN`, `MAX_CLIP_BYTES` (131072),
-`DEVICE_MAX_AGE_DAYS` (30), `MAX_STORAGE_BYTES` (512 MB), `BRIGHTNESS` (1.0),
-`FADE_MS` (0), `POLL_INTERVAL_MS` (2000).
+`DEVICE_MAX_AGE_DAYS` (30), `MAX_STORAGE_BYTES` (512 MB),
+`POLL_INTERVAL_MS` (2000).

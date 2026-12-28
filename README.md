@@ -11,8 +11,8 @@ clip, and plays it from RAM.
 
 - **No physical connection to change the display.** No USB, no flashing, no file
   copying. The board can live on a wall across the house and you still change
-  what it shows from your desk — including which content, how bright, how it
-  fades, and which server it talks to.
+  what it shows from your desk — including which content and which server it
+  talks to.
 - **Any language, any program, any agent.** Publishing is three plain HTTP calls
   — upload content, name a playlist, assign it — so it is `curl`, Python, Go, a
   cron job, a dashboard, or an LLM agent. Nothing about it is CircuitPython.
@@ -35,7 +35,7 @@ server/tests/    pytest suite
 bench/           blit_bench.py (fps gate), net_probe.py (bare-MCU probe)
 client/          what goes on CIRCUITPY: code.py, net.py, palette.py, config.py
 tools/           deploy_client.sh, push_config.py, gen_palette.py, testcard.py, demo.py,
-                 preview.py, wake_preview.py, publisher.py, commission.py
+                 preview.py, publisher.py, commission.py
 tools/wall/      generic toolkit + test services: claims, switchboard, publish,
                  countdown, one-off cards, deploy/ (systemd units for the
                  generic services)
@@ -72,8 +72,8 @@ Env: `PORT`, `DATA_DIR`, `DEVICE_TOKEN`, `PUBLISH_TOKEN` (or `PUBLISH_TOKENS`,
 comma separated, one key per publisher/agent — revoke individually),
 `ALLOWED_DEVICES` (optional comma list; when set, only those device ids may poll
 or register), `MAX_CLIP_BYTES` (131072), `DEVICE_MAX_AGE_DAYS` (30),
-`MAX_STORAGE_BYTES` (512 MB), `BRIGHTNESS` (1.0), `FADE_MS` (0),
-`POLL_INTERVAL_MS` (2000). TLS is out of scope: LAN plaintext HTTP.
+`MAX_STORAGE_BYTES` (512 MB), `POLL_INTERVAL_MS` (2000). TLS is out of
+scope: LAN plaintext HTTP.
 
 ```sh
 # a house key for you, a separate key for an agent, and only the known boards
@@ -95,10 +95,10 @@ curl -s -X PUT localhost:8080/api/v1/playlists/scores \
     -H "Authorization: Bearer $PUBLISH_TOKEN" -H 'content-type: application/json' \
     -d "{\"items\":[{\"content_id\":\"$CID\",\"duration_ms\":2000}]}"
 
-# 3. assign it (target: default or device:{id}); brightness is optional
+# 3. assign it (target: default or device:{id})
 curl -s -X PUT localhost:8080/api/v1/assign/device:scoreboard-1 \
     -H "Authorization: Bearer $PUBLISH_TOKEN" -H 'content-type: application/json' \
-    -d '{"playlist":"scores","brightness":0.6}'
+    -d '{"playlist":"scores"}'
 ```
 
 Errors are always `{"detail": "<string>"}`. `devices`, `content`, `playlists`
@@ -149,8 +149,8 @@ static shells — the browser fetches `/api/v1/preview/*`, which are read-only.
 Everything that writes still requires a publish key.
 
 The page shows the clip as a viewer sees it (server-quantized, per-panel
-mounting corrections undone), plus its playlist, brightness, clip hash and when
-the board was last seen — `offline` only after the server's own window
+mounting corrections undone), plus its playlist, clip hash and when the board
+was last seen — `offline` only after the server's own window
 (`max(60 s, 2 × poll_interval_ms)`), so a slow-polling wall is not called dead.
 Preview PNG/GIF 404s are typed: `no assignment` is not `unknown device`.
 
@@ -196,8 +196,8 @@ http://<server>:8080/manage           → devices, content, playlists, assignmen
 
 Every action it performs is the same publish-scoped API call `curl` makes:
 
-- **devices** — pick a playlist, set brightness and fade, save (writes the
-  manual claim + assignment); *Resume automatic* drops the claim; *Delete*
+- **devices** — pick a playlist, save (writes the manual claim + assignment);
+  *Resume automatic* drops the claim; *Delete*
   removes the row and the assignment that belonged to it. Clearing a playlist
   instead of choosing one returns the device to the **default** row. The row
   shows the device's frame budget (`max_clip_bytes` → frames), its poll
@@ -228,22 +228,28 @@ cd server && uv run pytest            # includes the client/server palette check
 uv run python ../tools/gen_palette.py  # regenerate client/palette.py after touching render.py
 ```
 
-## Brightness, fades, and wake-up
+## Dimming, wake-up, and poll interval
 
-Per device, via the same assignment call:
+There is no server- or device-side brightness/fade. The matrix runs at
+`bit_depth=3` (8 PWM levels per channel); scaling the RGB332 palette moves the
+picture to a different set of colours on that coarse grid (purple and gold drift
+hue, whites collapse), and `rgbmatrix.brightness` is on/off only. The client
+boots with the palette at full scale and plays the server's RGB332 indices
+unchanged.
 
-```sh
-curl -s -X PUT localhost:8080/api/v1/assign/device:scoreboard-1 \
-  -H "Authorization: Bearer $PUBLISH_TOKEN" -H 'content-type: application/json' \
-  -d '{"brightness":1.0,"fade_ms":30000}'
+Dim in the renderer, in RGB332 level space, before uploading:
+
+```python
+from dim import scale_levels   # skills/led-panel-publish/scripts/dim.py
+dimmed = scale_levels(image, 0.6)
 ```
 
-`brightness` is the level (0.0–1.0), `fade_ms` how long the board takes to ramp
-to it. The board boots dark and ramps to the first manifest it sees, so
-`fade_ms: 30000` is a 30-second wake-up. Omit either field and it is left
-unchanged. Env defaults: `BRIGHTNESS`, `FADE_MS`.
+A wake-up/sunrise is a normal **animated clip** whose frames step the level from
+~0.33 to 1.0 (≤31 frames at 64×64 within the frame budget), played by the
+playlist. To blank the wall, assign a black clip or delete the assigned
+playlist.
 
-The same call sets how often the board checks in, per device:
+The assign call only sets how often the board checks in, per device:
 
 ```sh
 curl -s -X PUT localhost:8080/api/v1/assign/device:scoreboard-1 \
@@ -257,20 +263,6 @@ already makes it poll every 30 s whatever this says. Env default:
 `POLL_INTERVAL_MS` (2000); per-device value overrides it, `default` overrides
 it for every board without its own. Floor 500 ms — with no clip assigned the
 client would otherwise poll in a tight loop.
-
-Why palette scaling: `rgbmatrix.brightness` is documented as on/off only ("0.0
-turns the display off entirely and any other value up to 1.0 turns the display
-on fully"), so the client dims by rewriting the 256 palette entries — 6.35 ms
-measured on the board — quantized to 32 steps and time-based, so the fade
-advances even during one long-held frame.
-
-Preview a fade without hardware:
-
-```sh
-cd server
-uv run python ../tools/wake_preview.py --playlist demo-hello --fade-ms 30000 \
-    --out ../previews/wake.gif     # plays the whole fade in 2 s
-```
 
 ## Pushing config straight to a board
 
@@ -332,8 +324,8 @@ ETag and saves the new host to NVM. `CONFIG_KEY=… tools/push_config.py --host 
 --clear` drops the NVM record so `settings.toml` values win again at next boot.
 
 Everything else about a board is already server-side and needs no USB:
-playlist and clip, `brightness`, `fade_ms` and `poll_interval_ms` (per device,
-via `PUT /api/v1/assign/device:{id}`).
+playlist and clip, and `poll_interval_ms` (per device, via
+`PUT /api/v1/assign/device:{id}`).
 
 ## Deploy the client
 

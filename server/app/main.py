@@ -43,8 +43,6 @@ class MigrateBody(BaseModel):
 
 class AssignBody(BaseModel):
     playlist: str | None = None
-    brightness: float | None = Field(default=None, ge=0.0, le=1.0)
-    fade_ms: int | None = Field(default=None, ge=0, le=3_600_000)
     # 500 ms floor: with no clip assigned the client would otherwise poll in a
     # tight loop
     poll_interval_ms: int | None = Field(default=None, ge=500, le=3_600_000)
@@ -268,7 +266,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         geometry, liveness and budget, and nothing writable."""
         out = []
         for d in store.list_devices():
-            _, _, _, poll_interval_ms = manifest.resolve(store, settings, d["id"])
+            _, poll_interval_ms = manifest.resolve(store, settings, d["id"])
             out.append(
                 {
                     "id": d["id"],
@@ -466,13 +464,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="target must be default or device:{id}")
         if body.playlist is not None and store.get_playlist(body.playlist) is None:
             raise HTTPException(status_code=400, detail=f"unknown playlist {body.playlist}")
-        result = store.put_assignment(
-            target,
-            body.playlist,
-            body.brightness,
-            body.fade_ms,
-            body.poll_interval_ms,
-        )
+        result = store.put_assignment(target, body.playlist, body.poll_interval_ms)
         store.gc()
         return {"target": target, **result}
 

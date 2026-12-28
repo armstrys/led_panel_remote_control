@@ -85,7 +85,7 @@ def main() -> int:
     idx = viewer_view(idx, w, h, (a.panel_width, a.panel_height), rot)
     Image.fromarray(pal[idx]).save(a.out)
     print(
-        f"{a.device}: {len(frames)} frame(s), {sum(durs)} ms, {m.get('brightness')} bright, "
+        f"{a.device}: {len(frames)} frame(s), {sum(durs)} ms, "
         f"truncated={m.get('truncated')} -> {a.out}"
     )
     return 0

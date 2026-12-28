@@ -113,9 +113,7 @@ def served(
 def payload(store, settings, device: dict) -> dict:
     """What the wall should show, in one dict (no pixels)."""
     age = age_seconds(device.get("last_seen"))
-    playlist, brightness, fade_ms, poll_interval_ms = manifest.resolve(
-        store, settings, device["id"]
-    )
+    playlist, poll_interval_ms = manifest.resolve(store, settings, device["id"])
     body = manifest.build(
         store, settings, device["id"], profile_for(device), device["max_clip_bytes"]
     )
@@ -131,8 +129,6 @@ def payload(store, settings, device: dict) -> dict:
             "panel_rotations": device.get("panel_rotations"),
         },
         "playlist": playlist,
-        "brightness": brightness,
-        "fade_ms": fade_ms,
         "poll_interval_ms": poll_interval_ms,
         "online": is_online(device.get("last_seen"), poll_interval_ms),
         "age_s": age,

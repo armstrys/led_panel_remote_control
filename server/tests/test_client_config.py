@@ -39,7 +39,6 @@ def test_validate_accepts_pushable_and_rejects_the_rest():
         {"server_url": ""},
         {"device_id": 7},                    # not a string
         {"panel_width": "64"},               # geometry needs settings.toml
-        {"brightness": "0.5"},               # not a pushable key
         {},                                  # nothing to change
         {"unknown": "x"},
     ):
