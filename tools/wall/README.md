@@ -92,9 +92,11 @@ The real board declares the native strip and per-panel mounting axis:
 `PANEL_ROTATIONS="90,90,90,90"` (all four mounted on their side) — the server
 swaps the viewer grid to the 128×64 surface. `panel_mounting` is accepted as an
 alias for `panel_rotations` and `tools/commission.py` prints the exact lines.
-For the two-panel 64×64 wall, the declared mounting is `PANEL_ROTATIONS="90,90"`;
-the renderer no longer needs the publisher-side pre-distortion (`unwarp`).
-The stand-in row below is still useful for previewing without the hardware.
+For the two-panel 64×64 wall, the declared mounting is `PANEL_ROTATIONS="270,90"`
+(panel 1 CCW, panel 2 CW — the verified variant-E buffer). The renderer no
+longer needs the publisher-side pre-distortion
+(`unwarp`). The stand-in row below is still useful for previewing without the
+hardware.
 
 ## The 4-panel vertical wall (64×128)
 
@@ -146,36 +148,41 @@ Contact sheet: `screens-4panel.png` (countdown ×4 states + gamecast).
 | `countdown_loop.py` | countdown service: publish + claim |
 | `nflgamecast.py` | ESPN NFL → 64×64 gamecast renderer |
 | `gamecast_loop.py` | NFL gamecast service: publish + claim, withdraws at final |
-| `basketball_gamecast.py` | ESPN basketball gamecast service (64×64); final-hold + `saw_live` guard, exits 0 |
-| `templates/basketball_gamecast.py` | basketball scoreboard template (fetch/render) |
-| `logos.py` | team crest prep: crop, centre, pre-invert gamma, hard alpha, dark variant |
 | `card.py` | one-off titled card with a timed claim |
 | `publish.py` | upload + playlist (+ optional assign) + stale cleanup |
 | `preview.py`, `sim.py` | what the board is served / what the wall will look like |
 | `test_claims.py` | pytest: priority, expiry, ties, corrupt files, lapse |
 
+## Writing your own service
+
+This repo is the spec and generic toolkit. It ships the test/example services
+(`countdown*`, `nflgamecast`, `card`) and starters (`publish.py`, `claims.py`,
+`switchboard.py`); a production service implementation can live in its own
+repository and import those modules (put `tools/wall/` on `sys.path`). The
+switchboard treats it like any other claimant. Reusable layout, logo and
+publisher knowledge lives in `skills/led-panel-publish/`
+(`references/sports-template.md`, `references/publishers.md`,
+`scripts/logos.py`).
+
 ## systemd (user)
 
-Run every service from this repo — `tools/wall/` is the only tracked source;
-the old untracked copies (`~/projects/led_wall`, `~/projects/led-wall`) are
-retired. The unit files are checked in under [`deploy/`](deploy/) and point
-`WorkingDirectory` at the repo checkout:
+The generic units are checked in under [`deploy/`](deploy/) and point
+`WorkingDirectory` at this repo's `tools/wall/`:
 
 ```
 led-panel-server.service  server on :8090
 led-switchboard.service   switchboard.py --device probe --interval 5 --fallback idle
 led-countdown.service     countdown_loop.py --playlist countdown --interval 10 --hold-ms 5000
-led-basketball.service    basketball_gamecast.py --league womens-college-basketball --device probe --playlist basketball
 ```
 
-All three read `~/.secrets/led-wall.env` (`LED_SERVER` / `LED_PUBLISH_TOKEN`,
+Both services read `~/.secrets/led-wall.env` (`LED_SERVER` / `LED_PUBLISH_TOKEN`,
 with `SERVER_URL` / `PUBLISH_TOKEN` also accepted); the server reads
 `~/.secrets/led-panel.env`. `switchboard.py` mirrors local service claims to the
 server claims table so `/manage` can show who wants the wall and honour a human
-manual claim (priority 1000, permanent). `led-basketball.service` uses
-`Restart=on-failure`: the service holds a final for `--final-hold`, then exits
-0 (and a start after the game is already final exits without claiming). See
-`deploy/README.md` for install and cutover steps.
+manual claim (priority 1000, permanent). A service's own unit belongs with that
+implementation; point it at `tools/wall/` rather than copying the toolkit, and
+use `Restart=on-failure` for a loop that exits 0 at a final (see
+`skills/led-panel-publish/references/publishers.md`).
 
 ## Still missing (deliberate)
 

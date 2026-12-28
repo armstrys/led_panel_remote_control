@@ -36,11 +36,17 @@ bench/           blit_bench.py (fps gate), net_probe.py (bare-MCU probe)
 client/          what goes on CIRCUITPY: code.py, net.py, palette.py, config.py
 tools/           deploy_client.sh, push_config.py, gen_palette.py, testcard.py, demo.py,
                  preview.py, wake_preview.py, publisher.py, commission.py
-tools/wall/      publishers: the gamecast, countdown, one-off cards, the
-                 switchboard that decides which of them owns the wall, and
-                 deploy/ (systemd units pointing at this tracked copy)
+tools/wall/      generic toolkit + test services: claims, switchboard, publish,
+                 countdown, one-off cards, deploy/ (systemd units for the
+                 generic services)
 previews/        PNG/GIF renders of what the wall should show (regenerate with preview.py)
 ```
+
+**This repo is the spec and generic toolkit.** It ships the server, client,
+test/example services, and templates/starters; production service
+implementations live in their own repositories and point at `tools/wall/` for
+`claims.py`/`publish.py`/`switchboard.py`. Reusable layout, logo and publisher
+knowledge lives in `skills/led-panel-publish/`.
 
 ## Run the server
 
