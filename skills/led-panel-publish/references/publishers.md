@@ -69,10 +69,14 @@ while True:
   so a change lands within `hold_ms + poll_interval_ms` (2 s default). A screen
   that should look live needs a short hold — 10–15 s for a scoreboard. A long
   hold is for slow content (a forecast, a sunrise) and makes the wall slow to
-  respond to `assign` and `brightness`.
+  respond to `assign`.
 - **Still one upload when nothing changed.** Comparing the rendered image to
   the last one is cheaper than hashing if rendering is expensive; the helper's
   hash registry already does it after rendering.
+- **Dim in the renderer, not at the wall.** The device/server have no
+  brightness or fade control; scale in RGB332 level space before publishing
+  (`scripts/dim.py: scale_levels(image, level)`) and make a wake-up a clip whose
+  frames step the level.
 
 ## Settling on a final board without a restart loop
 
@@ -122,8 +126,7 @@ prints what the board will render.
   `assign` inside that window.
 - **To blank the wall**, delete the playlist the device is assigned
   (`DELETE /api/v1/playlists/{name}`) or assign a playlist holding a black
-  image. `brightness: 0` also works — the client scales its palette to black,
-  so it fades back up like any other level.
+  image.
 - **To leave and come back**, keep the playlist name: re-publishing to the same
   name replaces its items, so the board picks the new content up at its next
   boundary with no reassign.

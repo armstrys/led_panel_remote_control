@@ -72,7 +72,6 @@ def device_shell(device_id: str) -> str:
 <dl>
   <dt>playlist</dt><dd id=playlist>&mdash;</dd>
   <dt>clip</dt><dd id=clip>&mdash;</dd>
-  <dt>brightness</dt><dd id=bright>&mdash;</dd>
   <dt>panel</dt><dd id=panel>&mdash;</dd>
   <dt>wall</dt><dd id=wall>&mdash;</dd>
   <dt>served</dt><dd id=clock>&mdash;</dd>
@@ -91,7 +90,6 @@ async function refresh() {{
     document.getElementById('clip').textContent = p.clip
       ? `${{p.clip.frame_count}} frame${{p.clip.frame_count == 1 ? '' : 's'}}, ${{p.clip.duration_ms}} ms, hash ${{p.clip.hash.slice(0, 12)}}${{p.truncated ? ' · TRUNCATED' : ''}}${{p.missing ? ' · MISSING ' + p.missing : ''}}`
       : 'no clip';
-    document.getElementById('bright').textContent = `${{p.brightness}} · fade ${{p.fade_ms}} ms`;
     document.getElementById('panel').textContent = p.geometry;
     const age = p.age_s == null ? 'never' : AGE(p.age_s);
     document.getElementById('wall').innerHTML = `<span class="state${{p.online ? '' : ' off'}}">${{p.online ? 'online' : 'offline'}}</span> · seen ${{age}}`;

@@ -85,21 +85,14 @@ def render_clip(
 
 def resolve(
     store: Store, settings: Settings, device_id: str
-) -> tuple[str | None, float, int, int]:
+) -> tuple[str | None, int]:
     device_override = store.get_assignment(f"device:{device_id}") or {}
     default = store.get_assignment("default") or {}
     playlist = device_override.get("playlist") or default.get("playlist")
-    values = []
-    for key, fallback in (
-        ("brightness", settings.brightness),
-        ("fade_ms", settings.fade_ms),
-        ("poll_interval_ms", settings.poll_interval_ms),
-    ):
-        value = device_override.get(key)
-        if value is None:
-            value = default.get(key)
-        values.append(fallback if value is None else value)
-    return playlist, float(values[0]), int(values[1]), int(values[2])
+    value = device_override.get("poll_interval_ms")
+    if value is None:
+        value = default.get("poll_interval_ms")
+    return playlist, int(settings.poll_interval_ms if value is None else value)
 
 
 def build(
@@ -110,16 +103,12 @@ def build(
     max_clip_bytes: int,
     migrate_url: str | None = None,
 ) -> dict:
-    playlist, brightness, fade_ms, poll_interval_ms = resolve(
-        store, settings, device_id
-    )
+    playlist, poll_interval_ms = resolve(store, settings, device_id)
     clip, truncated, missing = (None, False, 0)
     if playlist:
         clip, truncated, missing = render_clip(store, playlist, profile, max_clip_bytes)
     payload = {
         "poll_interval_ms": poll_interval_ms,
-        "brightness": brightness,
-        "fade_ms": fade_ms,
         "truncated": truncated,
         "missing": missing,
         "clip": clip,

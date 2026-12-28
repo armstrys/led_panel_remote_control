@@ -43,7 +43,7 @@ def test_preview_json_matches_what_the_device_is_served(client):
     assert body["playlist"] == "wall"
     assert body["clip"]["hash"] == manifest["clip"]["hash"]
     assert body["clip"]["frame_count"] == 1 and body["clip"]["duration_ms"] == 4000
-    assert body["brightness"] == 1.0
+    assert "brightness" not in body and "fade_ms" not in body
     assert body["online"] is True  # it just polled
     assert body["geometry"].startswith("64x64; 1x2 of 64x32")
 

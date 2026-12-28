@@ -177,8 +177,9 @@ playlist item's `duration_ms` (a 24-frame clip with `duration_ms: 30000` is a
 ## Animation ideas that read well on LEDs
 
 - Big, few, high-contrast shapes. Motion at 2–6 px/frame.
-- Brightness ramps for "wake up"/"sunrise" (start at 0.33; the display-level fade
-  `fade_ms` can also ramp the whole panel).
+- Wake-up/sunrise ramps: render a sequence of frames whose RGB332 levels step
+  from ~0.33 to 1.0 (use `scripts/dim.py: scale_levels`) — the server/device do
+  not dim or fade a clip, so the ramp is part of the content.
 - Colour cycling across the palette (12 hue steps at ~70 ms looks smooth).
 - Counting/scrolling text as a diagnostic: it proves the whole path at a glance.
 
@@ -191,7 +192,7 @@ playlist item's `duration_ms` (a 24-frame clip with `duration_ms: 30000` is a
 | `scripts/logos.py` | team crest prep: crop, dark variant, gamma pre-invert, hard alpha |
 | `tools/demo.py --device ID` | publishes ten demo assets as `demo-<name>` playlists |
 | `tools/preview.py` | writes PNG/GIF previews from the server's own rendered clips |
-| `tools/wake_preview.py` | GIF simulation of a brightness fade |
+| `scripts/dim.py` | `scale_levels(img, level)`: dim in RGB332 level space before publishing |
 | `tools/gen_palette.py` | regenerates `client/palette.py` after a palette change |
 
 All of them run from the server's venv: `cd server && uv run python ../tools/<tool>.py`.

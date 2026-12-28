@@ -219,8 +219,6 @@ Response `200`:
 {
   "version": "9f3c...",
   "poll_interval_ms": 2000,
-  "brightness": 0.75,
-  "fade_ms": 30000,
   "truncated": false,
   "missing": 0,
   "clip": {
@@ -233,11 +231,10 @@ Response `200`:
 }
 ```
 
-`clip` may be `null` (display all black). `brightness` optional (`0.0–1.0`).
-`fade_ms` is how long the board takes to ramp to `brightness` (0 = instant).
+`clip` may be `null` (display all black).
 `poll_interval_ms` is this device's resolved check-in floor (see §5 assign).
-Because the board boots dark and ramps to the first manifest's brightness, a
-large `fade_ms` (e.g. 30000) gives a gentle wake-up sequence.
+Dimming and wake-up ramps are authored in the content (RGB332 level space and
+animated frames); the device and server do not scale or fade the palette.
 `truncated` is `true` when frames/items were dropped to fit `max_clip_bytes`
 (server logs a warning; client may ignore the field). `missing` is the number of
 playlist items that referenced deleted content and were skipped at flatten time.
@@ -246,7 +243,7 @@ it also clears it, so the next manifest has `null` again. A preview of the wall
 never takes it.
 
 **ETag semantics:** `version` is a hash of the *resolved manifest* — clip hash,
-brightness, fade_ms, poll_interval_ms, truncated, migrate_url. Changing any of them changes `version`. The
+poll_interval_ms, truncated, missing, migrate_url. Changing any of them changes `version`. The
 `ETag` response header is the quoted form `"<version>"`; the client echoes that
 quoted string in `If-None-Match`; the server strips quotes before comparing and
 returns `304 Not Modified` on match. `version` in the JSON body is unquoted.
@@ -325,19 +322,22 @@ then deletes).
 #### `PUT /api/v1/assign/{target}`
 
 `target` is `device:{device_id}` or `default`.
-Body: `{ "playlist": "scores", "brightness": 0.5, "fade_ms": 30000,
-"poll_interval_ms": 60000 }` — partial update; omitted fields are left
-unchanged. Setting only `brightness`, `fade_ms` and/or `poll_interval_ms` (no
+Body: `{ "playlist": "scores", "poll_interval_ms": 60000 }` — partial update;
+omitted fields are left unchanged. Setting only `poll_interval_ms` (no
 `playlist`) is allowed.
 
-Brightness, fade and poll interval are per-device, resolved as device override →
-`default` assignment → env default (`BRIGHTNESS` 1.0, `FADE_MS` 0,
-`POLL_INTERVAL_MS` 2000), and included in the manifest ETag. Resolution uses
-the manifest's device id, so `default` is the fallback assignment and its
-values cover every device without an override. `poll_interval_ms` is `500 ≤
-v ≤ 3600000`: it is a floor on how often the board checks in, not a schedule —
-the client only polls between clips, so a long playlist already stretches the
-interval. The floor exists because a device with no clip polls in a loop.
+Poll interval is per-device, resolved as device override → `default` assignment
+→ env default (`POLL_INTERVAL_MS` 2000), and included in the manifest ETag.
+Resolution uses the manifest's device id, so `default` is the fallback
+assignment and its values cover every device without an override.
+`poll_interval_ms` is `500 ≤ v ≤ 3600000`: it is a floor on how often the board
+checks in, not a schedule — the client only polls between clips, so a long
+playlist already stretches the interval. The floor exists because a device with
+no clip polls in a loop.
+
+There is no `brightness` or `fade_ms`: the wall's 8-level PWM grid cannot dim
+without changing colours, so a service dims in RGB332 level space before
+uploading and a wake-up is an animated clip whose frames ramp the level.
 
 Resolution: `device:{id}` → `default`. If neither resolves, `clip: null`.
 
@@ -356,9 +356,8 @@ LAN config port requires its `CONFIG_KEY` (§7.5).
 
 #### `GET /api/v1/assignments` · `DELETE /api/v1/assign/{target}`
 
-Every assignment (`target`, `playlist`, `brightness`, `fade_ms`,
-`poll_interval_ms`) and a way to clear one. `GET` is public read-only; `DELETE`
-needs publish scope.
+Every assignment (`target`, `playlist`, `poll_interval_ms`) and a way to
+clear one. `GET` is public read-only; `DELETE` needs publish scope.
 
 #### `GET /api/v1/claims` · `PUT /api/v1/claims/{name}` · `DELETE /api/v1/claims/{name}`
 
@@ -387,8 +386,8 @@ from the glass. **Unauthenticated, read-only** (see the note below). All three
 are `404` for a device id that has never polled, and `.png`/`.gif` are `404`
 when no clip is assigned.
 
-- **`preview`** — JSON: `playlist`, `brightness`, `fade_ms`,
-  `poll_interval_ms`, `clip` (the manifest's hash/frame_count/duration_ms),
+- **`preview`** — JSON: `playlist`, `poll_interval_ms`,
+  `clip` (the manifest's hash/frame_count/duration_ms),
   `truncated`, `missing`, and `online`/`age_s` from `last_seen` (online = seen
   within `max(60 s, 2 × poll_interval_ms)`, so a wall moved to a slow poll
   interval is not called off between its check-ins). `geometry` is a
@@ -442,7 +441,7 @@ publish-scoped.
   blobs first, then reject the upload.
 - Docker: single image, `EXPOSE 8080`, volume `/data`; env `PORT`, `DATA_DIR`,
   `PUBLISH_TOKEN`, `DEVICE_TOKEN`, `MAX_CLIP_BYTES`, `DEVICE_MAX_AGE_DAYS`,
-  `MAX_STORAGE_BYTES`, `BRIGHTNESS`, `FADE_MS`, `PUBLISH_TOKENS`,
+  `MAX_STORAGE_BYTES`, `POLL_INTERVAL_MS`, `PUBLISH_TOKENS`,
 `ALLOWED_DEVICES`. TLS is out of scope; LAN plaintext HTTP only.
 
 ## 6.5 Hardware measurements (2026-12-26, CircuitPython 11.0.1, MatrixPortal S3)
@@ -553,16 +552,13 @@ Default content: up to 60 frames at 64×32.
   indefinitely.
 - `microcontroller.reset()` only on unrecoverable errors (e.g. MemoryError).
 - No per-frame allocation in the playback loop.
-- **Brightness** is applied by scaling the 256-entry palette, not with
-  `rgbmatrix.brightness` (which is on/off only: "0.0 turns the display off
-  entirely and any other value up to 1.0 turns the display on fully"). A full
-  repalette costs ~6 ms on the board (measured), so levels are quantized to 32
-  steps and only reapplied when the step changes. The fade is time-based and
-  advances between frames, so it works with a single long-held frame; boot
-  starts dark at level 0 and ramps to the first manifest's brightness over
-  `fade_ms`.
-- Preview of a fade without hardware: `tools/wake_preview.py` scales one
-  rendered frame through the same 32 levels and writes a short GIF.
+- **No device-side brightness or fade.** The dashboard bit-depth (3) gives 8
+  PWM levels per channel; scaling the RGB332 palette moves colours around that
+  coarse grid (purple/gold drift hue, whites collapse), and
+  `rgbmatrix.brightness` is on/off only. The client boots with the palette at
+  full scale and plays indices unchanged. Dimming is authored before upload in
+  RGB332 level space (`skills/led-panel-publish/scripts/dim.py`); a wake-up
+  ramp is an animated clip of level-stepped frames.
 - Boot behavior: panel is black for ~1–2 s while it connects and downloads the
   first clip; nothing persists across reset in v1.
 

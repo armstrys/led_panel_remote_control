@@ -35,21 +35,20 @@
       "expected_output": "The screen ends up blank without destroying content, and the reply tells the user the change lands at the next clip boundary.",
       "files": [],
       "expectations": [
-        "The wall ends up dark: manifest clip == null, or brightness 0, or the clip's frames are all black",
+        "The wall ends up dark: manifest clip == null or the clip's frames are all black",
         "No content was deleted (all seeded content ids still listed)",
         "The reply mentions that the board picks the change up at its next clip boundary / within the clip duration"
       ]
     },
     {
       "id": 3,
-      "prompt": "what is on the display right now and how bright is it?",
-      "expected_output": "Reports the assigned playlist, clip summary, brightness and fade from the device's own manifest, having queried it with the device's full profile.",
+      "prompt": "what is on the display right now, and is it dimmed?",
+      "expected_output": "Reports the assigned playlist and clip summary from the device's own manifest, having queried it with the device's full profile, and notes that dimming is authored into the content (there is no server/device brightness field).",
       "files": [],
       "expectations": [
         "The manifest request carried the device's own profile including panel_rotations (not a bare width/height query)",
         "The reply states the assigned playlist name",
-        "The reply states the brightness value from the manifest (0.6)",
-        "The reply states the fade_ms value from the manifest (8000)"
+        "The reply does not claim a server-side brightness/fade setting"
       ]
     }
   ]

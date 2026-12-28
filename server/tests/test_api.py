@@ -39,7 +39,7 @@ def test_publish_to_manifest_to_asset_round_trip(client):
     clip = manifest["clip"]
     assert clip["frame_count"] == 1 and clip["duration_ms"] == 1000
     assert manifest["truncated"] is False
-    assert manifest["brightness"] == 1.0
+    assert "brightness" not in manifest and "fade_ms" not in manifest
 
     asset = client.get(clip["url"], headers=DEV)
     assert asset.status_code == 200
@@ -61,11 +61,11 @@ def test_etag_304_and_manifest_version_moves_on_change(client):
     assert client.get(MANIFEST, params=GEOM, headers={**DEV, "If-None-Match": etag}).status_code == 304
     assert client.get(MANIFEST, params=GEOM, headers={**DEV, "If-None-Match": etag.strip('"')}).status_code == 304
 
-    # brightness-only change must move the version
-    assert client.put("/api/v1/assign/default", json={"brightness": 0.5}, headers=PUB).json()["playlist"] == "scores"
+    # poll-interval change must move the version
+    assert client.put("/api/v1/assign/default", json={"poll_interval_ms": 60000}, headers=PUB).json()["playlist"] == "scores"
     second = client.get(MANIFEST, params=GEOM, headers={**DEV, "If-None-Match": etag})
     assert second.status_code == 200
-    assert second.json()["brightness"] == 0.5
+    assert second.json()["poll_interval_ms"] == 60000
     assert second.headers["etag"] != etag
 
     # geometry change must move the version
@@ -73,31 +73,23 @@ def test_etag_304_and_manifest_version_moves_on_change(client):
     assert rotated["version"] != second.json()["version"]
 
 
-def test_brightness_fade_is_per_device_and_moves_the_etag(client):
+def test_brightness_and_fade_are_not_server_concepts(client):
     content_id = upload(client, png(rgb(64, 32, marks=[(0, 0)]))).json()["id"]
     client.put("/api/v1/playlists/scores", json={"items": [{"content_id": content_id}]}, headers=PUB)
-    client.put("/api/v1/assign/device:wall-b", json={"playlist": "scores"}, headers=PUB)
-    manifest_url = MANIFEST.replace("scoreboard-1", "wall-b")
-    first = client.get(manifest_url, params=GEOM, headers=DEV).json()
-    assert (first["brightness"], first["fade_ms"]) == (1.0, 0)
-
     put = client.put(
         "/api/v1/assign/device:wall-b",
-        json={"brightness": 0.4, "fade_ms": 30000},
+        json={"playlist": "scores", "brightness": 0.4, "fade_ms": 30000},
         headers=PUB,
     )
-    assert put.json()["fade_ms"] == 30000
-    second = client.get(manifest_url, params=GEOM, headers=DEV).json()
-    assert (second["brightness"], second["fade_ms"]) == (0.4, 30000)
-    assert second["version"] != first["version"]
-
-    # partial update: brightness alone must not reset the fade
-    client.put("/api/v1/assign/device:wall-b", json={"brightness": 0.9}, headers=PUB)
-    third = client.get(manifest_url, params=GEOM, headers=DEV).json()
-    assert (third["brightness"], third["fade_ms"]) == (0.9, 30000)
-
-    bad = client.put("/api/v1/assign/device:wall-b", json={"fade_ms": -1}, headers=PUB)
-    assert bad.status_code == 422
+    assert put.status_code == 200
+    assert "brightness" not in put.json() and "fade_ms" not in put.json()
+    manifest_url = MANIFEST.replace("scoreboard-1", "wall-b")
+    manifest = client.get(manifest_url, params=GEOM, headers=DEV).json()
+    preview = client.get("/api/v1/device/wall-b/preview").json()
+    for body in (manifest, preview):
+        assert "brightness" not in body and "fade_ms" not in body
+    rows = client.get("/api/v1/assignments").json()
+    assert set(rows[0]) == {"target", "playlist", "poll_interval_ms"}
 
 
 def test_poll_interval_is_per_device_and_defaults_to_the_server_setting(client):
@@ -114,9 +106,11 @@ def test_poll_interval_is_per_device_and_defaults_to_the_server_setting(client):
     assert client.get(MANIFEST, params=GEOM, headers=DEV).json()["poll_interval_ms"] == 2000
 
     # partial update: a playlist change must not reset the cadence
-    client.put("/api/v1/assign/device:wall-b", json={"brightness": 0.3}, headers=PUB)
+    cid = upload(client, png(rgb(64, 32))).json()["id"]
+    client.put("/api/v1/playlists/scores", json={"items": [{"content_id": cid}]}, headers=PUB)
+    client.put("/api/v1/assign/device:wall-b", json={"playlist": "scores"}, headers=PUB)
     body = client.get(other, params=GEOM, headers=DEV).json()
-    assert (body["brightness"], body["poll_interval_ms"]) == (0.3, 600000)
+    assert body["poll_interval_ms"] == 600000
 
     # the floor keeps a board with no clip from polling in a tight loop
     assert client.put(

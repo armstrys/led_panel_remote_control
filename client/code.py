@@ -53,7 +53,6 @@ TOKEN = CONF["device_token"]
 
 RETRY_MIN_S = 1.0
 RETRY_MAX_S = 30.0
-BRIGHTNESS_STEPS = 32  # a 256-entry repalette costs ~6 ms on the board
 
 
 def manifest_path(device_id=None, conf=None):
@@ -246,16 +245,7 @@ def make_display():
     group = displayio.Group()
     group.append(displayio.TileGrid(bitmap, pixel_shader=palette))
     display.root_group = group
-    return display, bitmap, palette
-
-
-def apply_level(palette, level):
-    """Scale the whole palette: rgbmatrix's own brightness is on/off only, so
-    a smooth dimmer (and a long wake-up fade) has to live in the palette."""
-    scale = int(level * 255)
-    for i in range(256):
-        r, g, b = PALETTE[i]
-        palette[i] = (r * scale // 255, g * scale // 255, b * scale // 255)
+    return display, bitmap
 
 
 def write_frame(bitmap, buf, offset):
@@ -275,7 +265,7 @@ def play_cycle(display, bitmap, buf, meta, tick):
         write_frame(bitmap, buf, offset + index * size)
         display.refresh()
         due += duration / 1000.0
-        # Hold in small slices so a brightness fade advances during long frames.
+        # Hold in small slices so config pushes stay responsive during long frames.
         while True:
             tick()
             wait = due - time.monotonic()
@@ -287,7 +277,7 @@ def play_cycle(display, bitmap, buf, meta, tick):
 def main():
     gc.collect()
     print("boot: mem_free", gc.mem_free())
-    display, bitmap, palette = make_display()
+    display, bitmap = make_display()
     connect_wifi()
     pool = socketpool.SocketPool(wifi.radio)
     buf = bytearray(MAX_CLIP_BYTES)
@@ -299,19 +289,11 @@ def main():
         "poll_ms": 2000,
         "next_poll": 0.0,
         "backoff": 0.0,
-        "level": 0.0,        # brightness actually applied to the palette
-        "target": None,      # brightness the manifest asks for
-        "fade_from": 0.0,
-        "fade_start": 0.0,
-        "fade_ms": 0,
-        "step": 0,
-        "fading": False,
         "conf": dict(CONF),
     }
     state["host"], state["port"] = net.split_url(state["conf"]["server_url"])
     state["auth"] = {"Authorization": "Bearer " + state["conf"]["device_token"]}
     state["path"] = manifest_path(conf=state["conf"])
-    apply_level(palette, 0.0)  # boot dark; the first manifest fades up
 
     def apply_config(patch):
         """A config push arrived: switch servers or geometry without a reboot."""
@@ -341,31 +323,6 @@ def main():
         if state.get("reboot"):
             print("geometry changed: resetting")
             microcontroller.reset()
-        target = state["target"]
-        if target is None:
-            return
-        fade_ms = state["fade_ms"]
-        if fade_ms <= 0:
-            level = target
-        else:
-            elapsed = (time.monotonic() - state["fade_start"]) * 1000.0
-            if elapsed >= fade_ms:
-                level = target
-            else:
-                level = state["fade_from"] + (target - state["fade_from"]) * elapsed / fade_ms
-        step = int(level * BRIGHTNESS_STEPS + 0.5)
-        if step == state["step"]:
-            return
-        if step < 0:
-            step = 0
-        elif step > BRIGHTNESS_STEPS:
-            step = BRIGHTNESS_STEPS
-        state["step"] = step
-        state["level"] = step / BRIGHTNESS_STEPS
-        apply_level(palette, state["level"])
-        if state["fading"] and state["level"] == target:
-            state["fading"] = False
-            print("brightness settled at %.2f" % target)
 
     def poll_once():
         headers = state["auth"]
@@ -385,17 +342,6 @@ def main():
         manifest = json.loads(body)
         state["etag"] = resp_headers.get("etag")
         state["poll_ms"] = int(manifest.get("poll_interval_ms", 2000))
-        brightness = manifest.get("brightness")
-        fade_ms = int(manifest.get("fade_ms", 0))
-        if brightness is not None and (
-            brightness != state["target"] or fade_ms != state["fade_ms"]
-        ):
-            state["fade_from"] = state["level"]
-            state["fade_start"] = time.monotonic()
-            state["fade_ms"] = fade_ms
-            state["target"] = brightness
-            state["fading"] = fade_ms > 0
-            print("brightness %.2f over %d ms" % (brightness, fade_ms))
         migrate = manifest.get("migrate_url")
         if migrate and migrate != state["conf"]["server_url"]:
             # The current server asked us to move: trust it (it already picks

@@ -70,8 +70,8 @@ def manage_shell() -> str:
 <h2>Devices</h2>
 <table id=devices><thead><tr>
   <th>device</th><th>geometry</th><th class=c>state</th><th>playlist</th>
-  <th>bright</th><th>fade ms</th><th>actions</th>
-</tr></thead><tbody><tr><td colspan=7 class=dim>loading&hellip;</td></tr></tbody></table>
+  <th>actions</th>
+</tr></thead><tbody><tr><td colspan=5 class=dim>loading&hellip;</td></tr></tbody></table>
 <p class=dim style="margin:.4rem 0 0">
   A device assignment overrides the <b>default</b> row. A human pick is written
   as a manual claim (priority 1000, no expiry) so the switchboard keeps it;
@@ -81,8 +81,6 @@ def manage_shell() -> str:
 <div class=row style="margin:.8rem 0 0; padding:.5rem 0; border-bottom:1px solid #1c1d22">
   <b class=dim>default</b>
   <select id=defplay></select>
-  <label>bright <input id=defbright type=number step=.05 min=0 max=1 style="width:5rem"></label>
-  <label>fade <input id=deffade type=number step=100 min=0 style="width:6rem"></label>
   <button id=defsave>Save default</button>
   <button id=defclear class=danger>Clear</button>
 </div>
@@ -118,7 +116,7 @@ def manage_shell() -> str:
 
 <h2>Assignments</h2>
 <table id=assigned><thead><tr>
-  <th>target</th><th>playlist</th><th>bright</th><th>fade ms</th><th>poll ms</th><th></th>
+  <th>target</th><th>playlist</th><th>poll ms</th><th></th>
 </tr></thead><tbody></tbody></table>
 
 </div>
@@ -228,8 +226,6 @@ function renderDevices() {
   $('#devices tbody').innerHTML = devices.map(d => {
     const mine = over['device:' + d.id] || {};
     const pl = mine.playlist ?? fallback.playlist ?? '';
-    const br = mine.brightness ?? fallback.brightness ?? '';
-    const fd = mine.fade_ms ?? fallback.fade_ms ?? '';
     const offline = !d.online;
     const p = previews[d.id] || {};
     const held = manual && manual.playlist === pl
@@ -244,16 +240,12 @@ function renderDevices() {
         <div class=dim>poll ${esc(fmtPoll(d.poll_interval_ms))}</div></td>
       <td class="c state${offline ? ' off' : ''}">${offline ? 'offline' : 'online'} &middot; ${age(d.last_seen)}</td>
       <td><select name=play>${options(pl)}</select>${flags}</td>
-      <td><input name=bright type=number step=.05 min=0 max=1 value="${br}" style="width:4.5rem"></td>
-      <td><input name=fade type=number step=100 min=0 value="${fd}" style="width:5rem"></td>
       <td><button name=save>Save</button>${manual ? ' <button name=auto>Resume automatic</button>' : ''} <button name=del class=danger>Delete</button></td>
     </tr>`;
-  }).join('') || '<tr><td colspan=7 class=dim>no devices have polled yet</td></tr>';
+  }).join('') || '<tr><td colspan=5 class=dim>no devices have polled yet</td></tr>';
 
   const dp = $('#defplay');
   dp.innerHTML = options(fallback.playlist || '');
-  $('#defbright').value = fallback.brightness ?? '';
-  $('#deffade').value = fallback.fade_ms ?? '';
 }
 
 function renderClaims() {
@@ -312,11 +304,9 @@ function renderAssignments() {
   $('#assigned tbody').innerHTML = assignments.map(a => `<tr data-target="${esc(a.target)}">
     <td><b>${esc(a.target)}</b></td>
     <td>${esc(a.playlist ?? '—')}</td>
-    <td class=num>${a.brightness ?? ''}</td>
-    <td class=num>${a.fade_ms ?? ''}</td>
     <td class=num>${a.poll_interval_ms ?? ''}</td>
     <td><button name=clear class=danger>Clear</button></td>
-  </tr>`).join('') || '<tr><td colspan=6 class=dim>no assignments</td></tr>';
+  </tr>`).join('') || '<tr><td colspan=4 class=dim>no assignments</td></tr>';
 }
 
 async function load() {
@@ -363,8 +353,6 @@ $('#devices').onclick = e => {
   } else if (e.target.name === 'save') {
     if (!tokenOk()) return;
     const pl = tr.querySelector('[name=play]').value;
-    const br = tr.querySelector('[name=bright]').value;
-    const fd = tr.querySelector('[name=fade]').value;
     const target = '/api/v1/assign/device:' + encodeURIComponent(id);
     if (!pl) {
       // no playlist chosen means "this device inherits the default row"
@@ -372,8 +360,6 @@ $('#devices').onclick = e => {
       return;
     }
     const body = { playlist: pl };
-    if (br !== '') body.brightness = Number(br);
-    if (fd !== '') body.fade_ms = Number(fd);
     guard(async () => {
       // the human override lives as a permanent claim so the switchboard
       // (which owns assignment) keeps this pick instead of overwriting it
@@ -392,11 +378,7 @@ $('#defsave').onclick = () => {
   guard(() => {
     const body = {};
     const pl = $('#defplay').value;
-    const br = $('#defbright').value;
-    const fd = $('#deffade').value;
     if (pl) body.playlist = pl;
-    if (br !== '') body.brightness = Number(br);
-    if (fd !== '') body.fade_ms = Number(fd);
     return api('/api/v1/assign/default', { method: 'PUT',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   });

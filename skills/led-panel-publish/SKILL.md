@@ -1,6 +1,6 @@
 ---
 name: led-panel-publish
-description: Publish images, animations, playlists, brightness and fades to an LED matrix wall through its HTTP API (the led_panel_remote_control server). Use this whenever the user wants something shown, posted, put, pushed, displayed or changed on an LED matrix, LED panel, HUB75 wall, scoreboard, matrix display, or MatrixPortal board; when they ask what is currently on a display, want to blank or dim it, want a wake-up fade, or want a sunrise-style brightness ramp; and whenever they mention a display server, panel, wall, clip or playlist in an LED context — even if they never say "publish".
+description: Publish images, animations, playlists and content-encoded dimming/wake ramps to an LED matrix wall through its HTTP API (the led_panel_remote_control server). Use this whenever the user wants something shown, posted, put, pushed, displayed or changed on an LED matrix, LED panel, HUB75 wall, scoreboard, matrix display, or MatrixPortal board; when they ask what is currently on a display, want to blank or dim it, want a wake-up sequence, or want a sunrise-style ramp; and whenever they mention a display server, panel, wall, clip or playlist in an LED context — even if they never say "publish".
 ---
 
 # Publishing to an LED matrix wall
@@ -42,7 +42,7 @@ budget = (max_clip_bytes - 8) // (4 + width * height)
 - **Static**: one PNG.
 - **Animated**: an animated GIF (each frame's delay becomes its duration, clamped to ≥20 ms), or a zip of PNG frames named with zero-padded numbers of one common width — `frame_00.png`, `frame_01.png`, … . Non-padded names or mixed widths are rejected with a 400.
 - **Text**: threshold to hard 1-bit pixels. The pipeline dithers (Bayer 8×8 after gamma 2.6), so antialiased edges turn into speckle. Keep glyphs ≥ 12 px tall at 64×64.
-- **Dim scenes**: anything under about 33% of full scale quantizes to black in RGB332 after gamma. A "sunrise" ramp must start near 0.33, not 0 — and a linear ramp in the encoded value looks even (measured 1.4× min/max step) while an ease-in looks jumpy (4.6×).
+- **Dim scenes**: anything under about 33% of full scale quantizes to black in RGB332 after gamma. Dim in the renderer, in RGB332 level space, before uploading — `scripts/dim.py: scale_levels(image, level)` multiplies each channel's level and re-quantizes; do not ask the server/device to dim. A "sunrise" is an animated clip whose frames ramp the level (start near 0.33, not 0) — a linear ramp in the encoded value looks even (measured 1.4× min/max step) while an ease-in looks jumpy (4.6×).
 - **Logos/crests**: crop to the mark, prefer the dark variant, pre-invert gamma — see `references/making-images.md` → "Team logos and crests" and `scripts/logos.py`.
 - **Sports scoreboards**: one probability number + bar, measured score/clock fitting, `FINAL` on a footer line, logo sizing/gutters — see `references/sports-template.md`.
 - **Timing**: a playlist item's `duration_ms` is the *total* hold; the server scales the content's per-frame durations proportionally (≥10 ms per frame). Omit it to keep the content's own timing. Stretching is how a 24-frame clip becomes a 30-second sunrise. A single-frame clip loops on its own, so one image with the default 1 s hold already stays on the wall until it is reassigned — set a long `duration_ms` only when you also want the loop period long.
@@ -85,11 +85,12 @@ Read `clip.frame_count`, `clip.duration_ms` and `truncated` from the reply. `cli
 
 To check actual pixels, download `clip.url`, unpack the `.zclip` (header layout in `references/api.md`), and expand the RGB332 bytes through the 256-colour palette — or run `tools/preview.py` from the repo, which writes PNG/GIF previews of the wall's view.
 
-## 6. Brightness, fades, and blanking
+## 6. Dimming, wake-up, poll interval, blanking
 
-- **Brightness and fade** go in the same assign call: `{"brightness":0.6,"fade_ms":8000}`. `brightness` is 0.0–1.0, `fade_ms` how long the board takes to reach it. Because the board boots dark for the first manifest it sees, `fade_ms` doubles as a wake-up ramp. Both are partial updates — omit a field and it stays put.
-- **Poll interval** is per device too, in the same call: `{"poll_interval_ms":60000}` (floor 500 ms, default 2000). It is a floor on how often the board checks in, not a schedule — the board only polls between clips, so raising it slows a wall that is already playing long clips and buys nothing. Raise it for a wall that changes rarely and shares a weak network; leave it at 2 s for anything a person is waiting on.
-- **Blank the wall**: delete the playlist the device is assigned (`DELETE /api/v1/playlists/{name}`) — resolution then yields `clip: null`. Assigning a playlist containing a solid black image also works and is easier to undo; `brightness: 0` does the same thing (the client scales the palette to black, so it fades back up like any other level). Whichever you pick, say when it takes effect (see the latency note) — do not tell the user the board has already switched, because it only polls at clip boundaries.
+- **Dimming is in the content.** The board/server have no brightness or fade field: the 8-level PWM grid changes hue when you scale the palette after quantization, so a dim picture is authored at lower RGB332 levels before upload. Use `scripts/dim.py: scale_levels(image, level)` (multiplies in level space and re-quantizes); a service can expose its own `--level 0.6`.
+- **Wake-up/sunrise** is a normal animated clip whose frames step the level from ~0.33 to 1.0 (≤31 frames at 64×64 inside the frame budget), then a held bright frame. No `fade_ms`, no client-side fade state.
+- **Poll interval** is per device in the assign call: `{"poll_interval_ms":60000}` (floor 500 ms, default 2000). It is a floor on how often the board checks in, not a schedule — the board only polls between clips, so raising it slows a wall that is already playing long clips and buys nothing. Raise it for a wall that changes rarely and shares a weak network; leave it at 2 s for anything a person is waiting on.
+- **Blank the wall**: delete the playlist the device is assigned (`DELETE /api/v1/playlists/{name}`) — resolution then yields `clip: null`. Assigning a playlist containing a solid black image also works and is easier to undo. Whichever you pick, say when it takes effect (see the latency note) — do not tell the user the board has already switched, because it only polls at clip boundaries.
 - **Delete content** only when it is unused; `DELETE /api/v1/content/{id}` answers 409 while a playlist still references it unless you pass `?force=true` (the playlist then skips that item at render time).
 
 ## 7. Things that surprise people

@@ -25,6 +25,7 @@ def test_manage_page_loads_reads_without_a_token(client):
     assert "/api/v1/preview/devices" in page.text
     assert "Resume automatic" in page.text
     assert "who wants the wall" in page.text.lower()
+    assert "brightness" not in page.text.lower() and "fade" not in page.text.lower()
     # and no device or playlist name is baked into the markup
     assert "scoreboard" not in page.text
 
@@ -57,15 +58,13 @@ def test_manage_page_does_not_expose_write_routes_without_a_token(client):
 def test_public_read_routes_expose_inventory_only(client):
     cid = upload(client, png(rgb(64, 32))).json()["id"]
     client.put("/api/v1/playlists/p", json={"items": [{"content_id": cid}]}, headers=PUB)
-    client.put("/api/v1/assign/default", json={"playlist": "p", "brightness": 0.5}, headers=PUB)
+    client.put("/api/v1/assign/default", json={"playlist": "p"}, headers=PUB)
     content = client.get("/api/v1/content").json()[0]
     assert set(content) == {"id", "name", "frame_count", "created_at"}
     playlist = client.get("/api/v1/playlists").json()[0]
     assert set(playlist) == {"name", "items"}
     assignment = client.get("/api/v1/assignments").json()[0]
-    assert set(assignment) == {
-        "target", "playlist", "brightness", "fade_ms", "poll_interval_ms"
-    }
+    assert set(assignment) == {"target", "playlist", "poll_interval_ms"}
     assert client.get("/api/v1/claims").json() == []
 
 
@@ -75,13 +74,13 @@ def test_assignments_can_be_listed_and_cleared(client):
     assert upload(client, png(rgb(64, 32))).status_code == 201
     cid = client.get("/api/v1/content", headers=PUB).json()[0]["id"]
     client.put("/api/v1/playlists/p", json={"items": [{"content_id": cid}]}, headers=PUB)
-    client.put("/api/v1/assign/default", json={"playlist": "p", "brightness": 0.5}, headers=PUB)
+    client.put("/api/v1/assign/default", json={"playlist": "p"}, headers=PUB)
     client.put("/api/v1/assign/device:scoreboard-1", json={"playlist": "p"}, headers=PUB)
 
     rows = client.get("/api/v1/assignments", headers=PUB).json()
     assert {r["target"] for r in rows} == {"default", "device:scoreboard-1"}
     default = next(r for r in rows if r["target"] == "default")
-    assert default["playlist"] == "p" and default["brightness"] == 0.5
+    assert default["playlist"] == "p"
 
     assert client.delete("/api/v1/assign/device:scoreboard-1", headers=PUB).status_code == 200
     assert client.delete("/api/v1/assign/device:scoreboard-1", headers=PUB).status_code == 404

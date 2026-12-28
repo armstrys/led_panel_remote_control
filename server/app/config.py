@@ -17,8 +17,6 @@ class Settings:
     max_clip_bytes: int = 131072
     device_max_age_days: int = 30
     max_storage_bytes: int = 512 * 1024 * 1024
-    brightness: float = 1.0
-    fade_ms: int = 0
     poll_interval_ms: int = 2000
     max_upload_bytes: int = 10 * 1024 * 1024
     max_zip_entries: int = 500
@@ -37,8 +35,6 @@ class Settings:
             max_clip_bytes=int(e("MAX_CLIP_BYTES", 131072)),
             device_max_age_days=int(e("DEVICE_MAX_AGE_DAYS", 30)),
             max_storage_bytes=int(e("MAX_STORAGE_BYTES", 512 * 1024 * 1024)),
-            brightness=float(e("BRIGHTNESS", 1.0)),
-            fade_ms=int(e("FADE_MS", 0)),
             poll_interval_ms=int(e("POLL_INTERVAL_MS", 2000)),
         )
 
@@ -48,10 +44,6 @@ class Settings:
             raise RuntimeError(
                 "set DEVICE_TOKEN and at least one of PUBLISH_TOKEN / PUBLISH_TOKENS"
             )
-        if not 0.0 <= self.brightness <= 1.0:
-            raise RuntimeError("BRIGHTNESS must be within 0.0-1.0")
-        if self.fade_ms < 0:
-            raise RuntimeError("FADE_MS must not be negative")
         if self.max_clip_bytes < 12:
             raise RuntimeError("MAX_CLIP_BYTES is too small to hold one frame header")
 
