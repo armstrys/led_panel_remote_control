@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/projects/led_panel_remote_control/tools/wall
 EnvironmentFile=%h/.secrets/led-wall.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/env uv run --with httpx --with pillow --with numpy python switchboard.py --device probe --interval 5 --fallback idle
 Restart=always
 RestartSec=5

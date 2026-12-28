@@ -74,6 +74,43 @@ while True:
   the last one is cheaper than hashing if rendering is expensive; the helper's
   hash registry already does it after rendering.
 
+## Settling on a final board without a restart loop
+
+A game-day service should hold its final scoreboard for a while, then **step
+aside and exit 0** so the switchboard falls back to the countdown/ambient
+wall. Two guards make that safe under systemd:
+
+```python
+saw_live = False
+final_since = None
+
+# on each tick after fetching the game:
+if state == "post" and not saw_live:
+    withdraw("gamecast")          # started after the game was already final:
+    return 0                      # never claim, never restart-loop
+if state == "post":
+    final_since = final_since or time.time()
+    if time.time() - final_since >= final_hold:
+        withdraw("gamecast")
+        print("final held; stepped aside", flush=True)
+        return 0
+elif state == "in":
+    saw_live = True
+    final_since = None
+```
+
+Keep renewing the claim while holding the final board; withdraw it before
+exiting. In the systemd unit use **`Restart=on-failure`** (not `Restart=always`):
+the service exits 0 on purpose, and `always` restarts it seconds later, which
+re-claims the same priority and bounces the wall between the final board and
+the fallback every tick. A `saw_live` flag also prevents a service started after
+the game has ended from claiming the final board at all.
+
+User systemd units do **not** inherit `~/.local/bin`, where `uv` is installed
+on the wall host. Put `Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin`
+in the unit (or a `10-path.conf` drop-in), otherwise `ExecStart=/usr/bin/env uv
+...` dies with `uv: No such file or directory`.
+
 ## A one-off
 
 `cd server && uv run python ../tools/publisher.py --image card.png --playlist

@@ -83,6 +83,9 @@ Consequences that follow:
 ## Team logos and crests
 
 A crest is the one asset that won't survive being resized and published as-is.
+The reusable implementation lives in [`scripts/logos.py`](../scripts/logos.py)
+(`dark_variant()`, `prep()`, `pre_invert_gamma()`, `fetch()`); import it or copy
+the functions instead of re-deriving the curve.
 
 - **Crop to the mark first.** ESPN/team logos carry big transparent margins;
   `Image.getchannel("A").getbbox()` → crop → centre in a square → resize, or a
@@ -185,6 +188,7 @@ playlist item's `duration_ms` (a 24-frame clip with `duration_ms: 30000` is a
 |---|---|
 | `tools/testcard.py out.png W H across down` | orientation + chain-order card (per-panel letter + corner bracket + wall outline) |
 | `tools/commission.py` | commissioned-wall protocol: letter card, self-check, prints `settings.toml` lines (see `references/commissioning.md`) |
+| `scripts/logos.py` | team crest prep: crop, dark variant, gamma pre-invert, hard alpha |
 | `tools/demo.py --device ID` | publishes ten demo assets as `demo-<name>` playlists |
 | `tools/preview.py` | writes PNG/GIF previews from the server's own rendered clips |
 | `tools/wake_preview.py` | GIF simulation of a brightness fade |
