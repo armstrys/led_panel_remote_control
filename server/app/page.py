@@ -89,7 +89,7 @@ async function refresh() {{
     document.getElementById('err').hidden = true;
     document.getElementById('playlist').textContent = p.playlist || 'none assigned';
     document.getElementById('clip').textContent = p.clip
-      ? `${{p.clip.frame_count}} frame${{p.clip.frame_count == 1 ? '' : 's'}}, ${{p.clip.duration_ms}} ms, hash ${{p.clip.hash.slice(0, 12)}}${{p.truncated ? ' · TRUNCATED' : ''}}`
+      ? `${{p.clip.frame_count}} frame${{p.clip.frame_count == 1 ? '' : 's'}}, ${{p.clip.duration_ms}} ms, hash ${{p.clip.hash.slice(0, 12)}}${{p.truncated ? ' · TRUNCATED' : ''}}${{p.missing ? ' · MISSING ' + p.missing : ''}}`
       : 'no clip';
     document.getElementById('bright').textContent = `${{p.brightness}} · fade ${{p.fade_ms}} ms`;
     document.getElementById('panel').textContent = p.geometry;

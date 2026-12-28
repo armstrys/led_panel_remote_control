@@ -37,3 +37,28 @@ def test_the_key_is_sent_as_a_bearer_and_absent_key_is_refused(monkeypatch, caps
     monkeypatch.delenv("CONFIG_KEY", raising=False)
     with pytest.raises(SystemExit):
         push_config.main()
+
+
+def test_geometry_flags_are_sent_in_the_patch(monkeypatch, capsys):
+    calls = []
+
+    def fake_call(host, port, method, payload=None, key=""):
+        calls.append((method, payload))
+        return {"ok": True} if method == "PUT" else {"server_url": "http://x:8080"}
+
+    monkeypatch.setattr(push_config, "call", fake_call)
+    monkeypatch.setattr(sys, "argv", [
+        "push_config.py", "--host", "board", "--key", "k",
+        "--panel-rotations", "270,90", "--rotation", "0",
+        "--panel-width", "64", "--panel-height", "32",
+        "--panels-across", "1", "--panels-down", "2",
+        "--mirror", "false", "--max-clip-bytes", "65536",
+    ])
+    push_config.main()
+    method, patch = calls[0]
+    assert method == "PUT"
+    assert patch == {
+        "panel_width": 64, "panel_height": 32, "panels_across": 1,
+        "panels_down": 2, "panel_rotations": "270,90", "rotation": 0,
+        "mirror": False, "max_clip_bytes": 65536,
+    }

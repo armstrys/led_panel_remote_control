@@ -35,9 +35,10 @@ server/tests/    pytest suite
 bench/           blit_bench.py (fps gate), net_probe.py (bare-MCU probe)
 client/          what goes on CIRCUITPY: code.py, net.py, palette.py, config.py
 tools/           deploy_client.sh, push_config.py, gen_palette.py, testcard.py, demo.py,
-                 preview.py, wake_preview.py, publisher.py
-tools/wall/      publishers: the gamecast, countdown, one-off cards and the
-                 switchboard that decides which of them owns the wall
+                 preview.py, wake_preview.py, publisher.py, commission.py
+tools/wall/      publishers: the gamecast, countdown, one-off cards, the
+                 switchboard that decides which of them owns the wall, and
+                 deploy/ (systemd units pointing at this tracked copy)
 previews/        PNG/GIF renders of what the wall should show (regenerate with preview.py)
 ```
 
@@ -141,9 +142,11 @@ from anyone who could read the wire. The `/` and `/preview/<id>` pages are
 static shells — the browser fetches `/api/v1/preview/*`, which are read-only.
 Everything that writes still requires a publish key.
 
-The page shows the clip as a viewer sees it (server-quantized, per-panel flips
-undone), plus its playlist, brightness, clip hash and when the board was last
-seen — `offline` when the wall has not polled in a minute.
+The page shows the clip as a viewer sees it (server-quantized, per-panel
+mounting corrections undone), plus its playlist, brightness, clip hash and when
+the board was last seen — `offline` only after the server's own window
+(`max(60 s, 2 × poll_interval_ms)`), so a slow-polling wall is not called dead.
+Preview PNG/GIF 404s are typed: `no assignment` is not `unknown device`.
 
 For scripts, the same data without a page:
 
@@ -161,29 +164,56 @@ carries `X-Clip-Hash`; `preview.gif` plays at the wall's own frame durations.
 ## Change things from a browser
 
 ```
-http://<server>:8080/manage           → devices, content, playlists, assignments
+http://<server>:8080/manage           → devices, content, playlists, assignments, claims
 ```
 
-The read-only pages above stay read-only. This one asks for a **publish token**
-and keeps it in this tab only (`sessionStorage` — not `localStorage`, not the
-URL, not a cookie), so the markup itself contains no credential and an
-unauthenticated visitor gets an empty form. Every action it performs is the
-same publish-scoped API call `curl` makes:
+### What `/manage` is for
 
-- **devices** — pick a playlist, set brightness and fade, save; *Delete* removes
-  the row and the assignment that belonged to it, so a board that later polls
-  again starts clean. Clearing a playlist instead of choosing one returns the
-  device to the **default** row.
+- **What it is** — the human surface for the wall: inventory + control from a
+  phone on the LAN, with the wall on or off. If the board is dead you can still
+  see what content and playlists exist and what is assigned.
+- **The two tiers** — **read** needs no key: `/manage`, `/`, `/preview/<id>`,
+  and `GET /api/v1/content`, `/playlists`, `/assignments`, `/claims`,
+  `/content/{id}/thumb.png`, `/preview/devices` are public read-only. **Write**
+  needs a publish key, asked for in the page and kept in `sessionStorage` only
+  (not `localStorage`, not the URL, not a cookie) — the markup holds no
+  credential and only edits require it.
+- **Ownership** — automation (services + switchboard, `tools/wall/`) owns the
+  assignment. A human pick on `/manage` is written as a **manual claim**
+  (`name=manual`, priority 1000, no expiry), so the switchboard keeps it
+  instead of overwriting it within one tick; the device row says *held by you
+  since 20:46* or *auto: gamecast p100*. **Resume automatic** deletes that
+  claim and automation takes over again. The read-only **Who wants the wall**
+  table lists every live claim (name, playlist, priority, time left, note).
+- **Non-goals** — no accounts or multi-tenant auth, no scheduling UI, no
+  authoring beyond upload; the agent API stays the full surface.
+
+Every action it performs is the same publish-scoped API call `curl` makes:
+
+- **devices** — pick a playlist, set brightness and fade, save (writes the
+  manual claim + assignment); *Resume automatic* drops the claim; *Delete*
+  removes the row and the assignment that belonged to it. Clearing a playlist
+  instead of choosing one returns the device to the **default** row. The row
+  shows the device's frame budget (`max_clip_bytes` → frames), its poll
+  interval, the server-reported online state, and `TRUNCATED` / `missing` from
+  the same `/preview` call the preview page uses.
 - **content** — upload a PNG, GIF or `frame_00.png…` zip, see a thumbnail of
-  frame 0, delete (it asks before orphaning a playlist).
+  frame 0, delete. If a playlist uses it, the confirm names those playlists and
+  the default action **removes it from them and deletes** (rather than
+  orphaning ids with `force=true`).
 - **playlists** — expand one to add/remove frames and set per-item duration in
-  ms, save, delete; or create a new one.
+  ms, save, delete; or create a new one. The editor shows the playlist's frame
+  total and flags a budget overrun on an assigned device; the server's `PUT`
+  also returns `warnings`. Items whose content is gone render as
+  *missing — id…*.
 - **assignments** — the raw rows (`default` and every `device:<id>`) with *Clear*.
 
 A device whose assignment points at a playlist that no longer exists shows that
 name with *missing* next to it rather than a blank dropdown — the state is
-broken and should not look idle. This is also the fastest way to clean up the
-stand-in rows the preview gallery creates.
+broken and should not look idle. A playlist that lost content is counted as
+`missing` in the manifest and preview so the wall does not silently lose frames.
+This is also the fastest way to clean up the stand-in rows the preview gallery
+creates.
 
 ## Tests and palette
 
@@ -252,15 +282,28 @@ CONFIG_KEY=... tools/push_config.py --host scoreboard-1.local
 # push a new server / identity; applied immediately, kept in NVM across reboots
 CONFIG_KEY=... tools/push_config.py --host scoreboard-1.local \
     --server-url http://ledbox.local:8080 --device-id scoreboard-1 --device-token "$DEVICE_TOKEN"
+
+# re-declare a re-mounted wall without USB: rotations apply on the next poll
+CONFIG_KEY=... tools/push_config.py --host scoreboard-1.local \
+    --panel-rotations "270,90" --rotation 0
+
+# sizes/budget persist and reset the board into the new display buffer
+CONFIG_KEY=... tools/push_config.py --host scoreboard-1.local \
+    --panel-width 64 --panel-height 32 --panels-across 1 --panels-down 2
 ```
 
 - `PUT /config` accepts `server_url`, `device_id`, `device_token`; it switches
   host immediately (ETag cleared, next poll right away) while the current clip
   keeps playing, and stores the values in `microcontroller.nvm` (if the board has
   NVM; otherwise the push lasts until reboot).
-- Geometry (`panel_width/height`, rotations, mirror, sizes) is rejected with a
-  400 — it needs a new display buffer, so it stays in `settings.toml`.
-- Precedence at boot: NVM record over `settings.toml`.
+- **Reboot-applied geometry** rides the same record: `panel_width`,
+  `panel_height`, `panels_across`, `panels_down`, `panel_rotations` (0/90/180/270),
+  `rotation`, `mirror`, `max_clip_bytes`. `rotation`, `mirror` and
+  `panel_rotations` apply live on the next manifest poll; sizes and
+  `max_clip_bytes` are saved to NVM and reset the board so `code.py` rebuilds
+  the display from the merged config. The reply says `reboot: true/false`.
+  `tools/push_config.py` has flags for all of them.
+- Precedence at boot: NVM record over `settings.toml` (including geometry).
 - Every request must carry `Authorization: Bearer $CONFIG_KEY`, the key set in
   the board's `settings.toml`; a wrong or missing key is a 401. A board with no
   `CONFIG_KEY` refuses all pushes — moving a device is a physical-access
@@ -289,7 +332,7 @@ via `PUT /api/v1/assign/device:{id}`).
 ## Deploy the client
 
 ```sh
-tools/deploy_client.sh                # copies code.py, net.py, palette.py to /Volumes/CIRCUITPY
+tools/deploy_client.sh                # copies code.py, net.py, palette.py, config.py to /Volumes/CIRCUITPY
 ```
 
 `settings.toml` on the board needs `SERVER_URL`, `DEVICE_ID`, `DEVICE_TOKEN`,
@@ -299,22 +342,26 @@ client is builtins-only: no Adafruit libs, nothing to vendor.
 ### Multi-panel walls (SPEC §3)
 
 - `PANEL_WIDTH`/`PANEL_HEIGHT` — one panel's pixels (64x32)
-- `PANELS_ACROSS`/`PANELS_DOWN` — the wall is that grid of panels; the buffer is
-  `(PANEL_WIDTH*PANELS_ACROSS) x (PANEL_HEIGHT*PANELS_DOWN)`
+- `PANELS_ACROSS`/`PANELS_DOWN` — the wall is that grid of panels; the native
+  buffer is `(PANEL_WIDTH*PANELS_ACROSS) x (PANEL_HEIGHT*PANELS_DOWN)`
 - `PANEL_ROTATIONS` — one entry per panel in **chain order** (panel 1 = the one
-  with the controller plugged in, then cable order, reading order): `180` if
-  that panel is mounted upside down, else `0`. Example for two stacked 64x32
-  panels with the controller-side top panel upside down: `PANELS_DOWN = 2`,
-  `PANEL_ROTATIONS = "180,0"`.
+  with the controller plugged in, then cable order, reading order): the
+  clockwise correction `0`/`90`/`180`/`270` the server applies to that panel's
+  slice so it reads upright. Example for two stacked 64x32 panels with the
+  controller-side top panel upside down: `PANELS_DOWN = 2`,
+  `PANEL_ROTATIONS = "180,0"`. `PANEL_MOUNTING` is accepted as the same axis.
 - `ROTATION`/`MIRROR` — the whole wall, not individual panels.
 
 Every rotation is applied by the server; the board's driver runs
-`serpentine=False` so nothing is flipped twice. `PANEL_ROTATIONS` is *relative*
-(0 = reads the same way as the wall's declared orientation, 180 = mounted the
-other way up), so it composes with any whole-wall `ROTATION`/`MIRROR` — turning
-the whole wall does not make you re-derive the per-panel entries.
+`serpentine=False` so nothing is flipped twice. A 90/270 correction means the
+panel is mounted on its side: that panel's viewer size swaps (64x32 → 32x64)
+and the server derives the wall's viewer W/H from the mounted sizes. Example:
+two 64x32 panels mounted on their side, side by side, need `PANELS_DOWN = 2`
+(native 64x64 buffer) with `PANEL_ROTATIONS = "270,90"` — the viewer wall is
+64x64 and `/preview/{id}` shows it upright by construction.
 
-What is supported today (`tools/testcard.py` verifies all of it on glass):
+What is supported today (`tools/testcard.py` / `tools/commission.py` verify it
+on glass):
 
 | Case | Status |
 |---|---|
@@ -324,9 +371,9 @@ What is supported today (`tools/testcard.py` verifies all of it on glass):
 | Panel size other than 64x32 | address lines derive from panel height (32x16 → 3, 64x32 → 4, 64x64 → 5); untested |
 | Whole-wall `ROTATION` 0/90/180/270, `MIRROR` | server-side, unit-tested; only 0/none seen on glass |
 | Per-panel 180 (upside-down mounting) | verified on glass |
-| Per-panel mirror | not supported — `panel_rotations` takes 0 or 180 only (a mirrored panel is a ribbon fault, not a mounting choice) |
-| Panel rotated 90 | not supported — rectangular panels cannot be tiled rotated 90 by the driver |
-| Chain order that snakes (a panel cabled out of reading order) | not expressible yet; would need a small permutation in the render step |
+| Per-panel 90/270 (side mounting) | supported server-side; mixed 90/270+0/180 on rectangular panels is rejected |
+| Per-panel mirror | not supported — a mirrored panel is a ribbon/bracket fault, not a mounting choice |
+| Chain order that snakes (a panel cabled out of reading order) | not expressible yet; `tools/commission.py` reports it rather than baking it into images |
 
 ### Orientation test card
 
@@ -348,7 +395,10 @@ top-left, plus a 1px outline around the whole wall:
 | outline broken at a seam | content is not spanning the panels as one image |
 
 Letter + bracket answers per-panel orientation and wall layout in one look —
-much less eye-watering than colour bands.
+much less eye-watering than colour bands. For a re-mounted wall use
+`tools/commission.py` (see `skills/led-panel-publish/references/commissioning.md`):
+it freezes the vocabulary, shows the letter card, self-checks the candidate
+profile server-side, and prints the exact `settings.toml` lines.
 
 ## Demo content and previews
 

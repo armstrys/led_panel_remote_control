@@ -23,7 +23,7 @@ Each device entry carries the profile you need: `id`, `width` × `height` (the w
 
 Pick a target: `device:{id}` for one board, `default` for every board without its own assignment. When the user just says "the display" and there is exactly one device, use it and say which one you used.
 
-For a human at a browser, `$SERVER_URL/manage` is the dashboard (content, playlists, devices, assignments) — it asks for a publish key and keeps it in `sessionStorage`. `$SERVER_URL/preview/{device_id}` shows what a board is served, no key needed.
+For a human at a browser, `$SERVER_URL/manage` is the human surface for the wall: inventory (content, playlists, devices, assignments, who wants the wall) read without a key, and control from a phone on the LAN even with the board off. A publish key is asked for only to edit and kept in `sessionStorage`; a human pick is a permanent claim (priority 1000) that outranks the switchboard, with **Resume automatic** to drop it. Non-goals: no accounts/multi-tenant auth, no scheduling UI, no authoring beyond upload — the agent API stays the full surface. `$SERVER_URL/preview/{device_id}` shows what a board is served, no key needed.
 
 ## 2. Size the content to the wall
 
@@ -43,9 +43,10 @@ budget = (max_clip_bytes - 8) // (4 + width * height)
 - **Animated**: an animated GIF (each frame's delay becomes its duration, clamped to ≥20 ms), or a zip of PNG frames named with zero-padded numbers of one common width — `frame_00.png`, `frame_01.png`, … . Non-padded names or mixed widths are rejected with a 400.
 - **Text**: threshold to hard 1-bit pixels. The pipeline dithers (Bayer 8×8 after gamma 2.6), so antialiased edges turn into speckle. Keep glyphs ≥ 12 px tall at 64×64.
 - **Dim scenes**: anything under about 33% of full scale quantizes to black in RGB332 after gamma. A "sunrise" ramp must start near 0.33, not 0 — and a linear ramp in the encoded value looks even (measured 1.4× min/max step) while an ease-in looks jumpy (4.6×).
+- **Logos/crests**: crop to the mark, prefer the dark variant, pre-invert gamma — see `references/making-images.md` → "Team logos and crests".
 - **Timing**: a playlist item's `duration_ms` is the *total* hold; the server scales the content's per-frame durations proportionally (≥10 ms per frame). Omit it to keep the content's own timing. Stretching is how a 24-frame clip becomes a 30-second sunrise. A single-frame clip loops on its own, so one image with the default 1 s hold already stays on the wall until it is reassigned — set a long `duration_ms` only when you also want the loop period long.
 
-`references/making-images.md` has the pixel pipeline in detail, plus the repo's generators (`tools/testcard.py`, `tools/demo.py`) if you are working inside the project.
+`references/making-images.md` has the pixel pipeline in detail (including the **Team logos and crests** section), plus the repo's generators (`tools/testcard.py`, `tools/demo.py`, `tools/commission.py`) if you are working inside the project. When a wall was physically re-mounted, follow `references/commissioning.md` (vocabulary + four rounds) rather than guessing rotation values.
 
 If this is a **repeating** publish (a loop, a cron, a scoreboard service), read `references/publishers.md` first — it covers what makes a loop safe: reusing content ids, not fighting another publisher for the device, and saying how old the picture is.
 
@@ -93,7 +94,8 @@ To check actual pixels, download `clip.url`, unpack the `.zclip` (header layout 
 ## 7. Things that surprise people
 
 - **Latency is bounded by the clip, not the poll interval.** Always tell the user when a change will appear, and never claim the board has already switched unless you waited past its next boundary.  The board polls at clip loop boundaries, so a change lands within clip duration + ~2 s. A 30-second sunrise can take 30 seconds to show a new assignment. Keep clips short when the user expects quick changes, and tell them what to expect.
-- **Moving a board is a server call, not a board port.** `POST /api/v1/devices/{id}/migrate` with `{"server_url": "..."}` (publish scope) queues a one-shot move that the board applies on its next manifest. The board's own LAN config endpoint (port 8088) requires its own `CONFIG_KEY` — a publish key gets a `401` there, and it is not the way to move a board.
+- **Moving a board is a server call, not a board port.** `POST /api/v1/devices/{id}/migrate` with `{"server_url": "..."}` (publish scope) queues a one-shot move that the board applies on its next manifest. The board's own LAN config endpoint (port 8088) requires its own `CONFIG_KEY` — a publish key gets a `401` there, and it is not the way to move a board. That port does accept geometry now (`tools/push_config.py --panel-rotations ...`): rotations/mirror apply live on the next poll, while sizes/max_clip_bytes persist in NVM and reboot the board into the merged config.
+- **Per-panel mounting is 0/90/180/270** (`panel_rotations` in chain order, or `PANEL_MOUNTING` on the board); 90/270 swap that panel's mounted size and the server derives the wall's viewer W/H from the mounted sizes. A mixed 90/270 and 0/180 on rectangular panels is rejected (`400`). Use `tools/commission.py` to turn what you see into the exact `settings.toml` lines.
 - **Errors are always `{"detail": "<string>"}`** — 400 validation, 401 missing token, 403 wrong scope, 404 unknown, 409 referenced content, 413 too large / storage full, 422 schema. Surface the string; don't guess the cause.
 - **Tokens**: `PUBLISH_TOKEN` writes and can also read manifests and assets; the board's device token is read-only. Never put the device token in a playlist or asset URL — send it as a header.
 - **Devices register themselves** on their first poll, so a brand-new device shows up in `/api/v1/devices` only after it has connected once.

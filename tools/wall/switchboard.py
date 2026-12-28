@@ -48,14 +48,77 @@ def assign(client: httpx.Client, device: str, playlist: str) -> None:
     r.raise_for_status()
 
 
+def _server_claims(client: httpx.Client) -> list[claims.Claim]:
+    """Claims the server owns (human picks and mirrored service claims)."""
+    try:
+        r = client.get(f"{SERVER}/api/v1/claims")
+        r.raise_for_status()
+        return [
+            claims.Claim(
+                name=c["name"],
+                playlist=c["playlist"],
+                priority=int(c["priority"]),
+                expires_at=c.get("expires_at"),
+                note=c.get("note", ""),
+            )
+            for c in r.json()
+        ]
+    except Exception:  # noqa: BLE001 - an older server or a blip keeps local claims working
+        return []
+
+
+def _sync_local_claims(client: httpx.Client, live: list[claims.Claim]) -> None:
+    """Mirror local service claims to the server so /manage can show them.
+
+    Only claims with source='service' are touched: a manual claim from /manage
+    is never overwritten or dropped here. Best effort; local files stay the
+    source of truth for services.
+    """
+    if not TOKEN:
+        return
+    now = time.time()
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    names = set()
+    for c in live:
+        ttl = None if c.expires_at is None else c.expires_at - now
+        if ttl is not None and ttl <= 0:
+            continue
+        names.add(c.name)
+        try:
+            client.put(
+                f"{SERVER}/api/v1/claims/{c.name}",
+                headers=headers,
+                json={
+                    "playlist": c.playlist,
+                    "priority": c.priority,
+                    "ttl_s": ttl,
+                    "note": c.note,
+                    "source": "service",
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        r = client.get(f"{SERVER}/api/v1/claims")
+        for c in r.json() if r.status_code == 200 else []:
+            if c.get("source") == "service" and c["name"] not in names:
+                client.delete(f"{SERVER}/api/v1/claims/{c['name']}", headers=headers)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def tick(client: httpx.Client, device: str, fallback: str | None, last: str | None = None) -> str | None:
     """One sweep: read the claims, assign the winner if it differs from the device.
 
-    A winner whose playlist the server does not know (a service that claimed
-    before publishing, or one whose playlist was deleted) falls back rather
-    than stalling the wall on the previous content until its TTL lapses.
+    Local file claims and server claims (a /manage manual override) both count;
+    the highest priority wins. A winner whose playlist the server does not know
+    (a service that claimed before publishing, or one whose playlist was
+    deleted) falls back rather than stalling the wall on the previous content
+    until its TTL lapses.
     """
-    w = claims.winner()
+    local = claims.load()
+    _sync_local_claims(client, local)
+    w = claims.pick(local + _server_claims(client))
     want = w.playlist if w else fallback
     dev = device_assignment(client, device)
     current = (dev or {}).get("assignment")

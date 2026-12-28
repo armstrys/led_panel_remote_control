@@ -110,24 +110,30 @@ def test_preview_gif_is_animated_only_when_the_clip_is(client):
 
 
 def test_preview_is_public_and_read_only(client):
-    """The preview needs no token (a token over plaintext HTTP hides nothing),
-    but it must stay read-only: no token can make it reveal the content API,
-    and an unknown device is still a 404."""
-    publish_wall(client, rgb(64, 64))
+    """Looking is public (a token over plaintext HTTP hides nothing); mutating
+    stays publish-scoped, and an unknown device is still a typed 404."""
+    cid = publish_wall(client, rgb(64, 64))
     for path in (
         "/api/v1/device/scoreboard-1/preview",
         "/api/v1/device/scoreboard-1/preview.png",
         "/api/v1/device/scoreboard-1/preview.gif",
+        "/api/v1/content",
+        "/api/v1/playlists",
+        "/api/v1/assignments",
+        "/api/v1/claims",
+        f"/api/v1/content/{cid}/thumb.png",
     ):
         assert client.get(path).status_code == 200, path
         # presenting a token changes nothing: same 200, same bytes
         assert client.get(path, headers=PUB).status_code == 200, path
     assert client.get("/api/v1/device/never-seen/preview").status_code == 404
-    assert client.get("/api/v1/device/never-seen/preview.png").status_code == 404
-    # and the public pages must not leak the write surface: those stay gated
-    assert client.get("/api/v1/content").status_code == 401
+    unknown = client.get("/api/v1/device/never-seen/preview.png")
+    assert unknown.status_code == 404 and unknown.json()["detail"] == "unknown device"
+    # write routes stay gated
     assert client.get("/api/v1/devices").status_code == 401
     assert client.put("/api/v1/playlists/x", json={"items": []}).status_code == 401
+    assert client.delete(f"/api/v1/content/{cid}").status_code == 401
+    assert client.put("/api/v1/claims/manual", json={"playlist": "x"}).status_code == 401
 
 
 def test_preview_with_no_assignment_says_so(client):
@@ -135,7 +141,9 @@ def test_preview_with_no_assignment_says_so(client):
     body = client.get("/api/v1/device/scoreboard-1/preview", headers=DEV).json()
     assert body["clip"] is None and body["playlist"] is None
     r = client.get("/api/v1/device/scoreboard-1/preview.png", headers=DEV)
-    assert r.status_code == 404 and isinstance(r.json()["detail"], str)
+    assert r.status_code == 404 and r.json()["detail"] == "no assignment"
+    r = client.get("/api/v1/device/scoreboard-1/preview.gif", headers=DEV)
+    assert r.status_code == 404 and r.json()["detail"] == "no assignment"
 
 
 def test_pages_escape_strings_that_come_from_the_api():
@@ -162,7 +170,7 @@ def test_preview_pages_need_no_token(client):
     index = client.get("/")
     assert index.status_code == 200 and "/api/v1/preview/devices" in index.text
     assert "Authorization" not in index.text
-    # the public list carries geometry and what is playing — never more
+    # the public list carries geometry, liveness and the budget the page needs
     listing = client.get("/api/v1/preview/devices").json()
     assert set(listing[0]) == {
         "id",
@@ -176,5 +184,56 @@ def test_preview_pages_need_no_token(client):
         "last_seen",
         "assignment",
         "online",
+        "poll_interval_ms",
+        "max_clip_bytes",
     }
-    assert "max_clip_bytes" not in listing[0]
+
+
+def test_slow_polling_wall_is_online_on_the_page_and_in_preview(client, settings):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+
+    publish_wall(client, rgb(64, 64))
+    client.put(
+        "/api/v1/assign/device:scoreboard-1",
+        json={"poll_interval_ms": 300000},  # 5 min
+        headers=PUB,
+    )
+    client.get(MANIFEST, params=WALL, headers=DEV)
+    two_min_ago = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat(
+        timespec="seconds"
+    )
+    con = sqlite3.connect(settings.db_path)
+    con.execute("UPDATE devices SET last_seen=?", (two_min_ago,))
+    con.commit()
+    con.close()
+    preview = client.get("/api/v1/device/scoreboard-1/preview").json()
+    listing = client.get("/api/v1/preview/devices").json()[0]
+    assert preview["online"] is True and listing["online"] is True
+    assert listing["poll_interval_ms"] == 300000
+    page = client.get("/manage").text
+    assert "d.online" in page  # uses the server's liveness, not a 60 s cut
+    assert "Date.now() - Date.parse(d.last_seen)) > 60000" not in page
+
+
+def test_quarter_turn_panel_profile_is_served_and_previewed_upright(client):
+    wall = {
+        "width": 64, "height": 64, "rotation": 0, "mirror": 0,
+        "panel_width": 64, "panel_height": 32, "panel_rotations": "270,90",
+    }
+    # viewer frame 64x64: two 32x64 strips side by side
+    assert upload(client, png(rgb(64, 64, marks=[(0, 0)]))).status_code == 201
+    cid = client.get("/api/v1/content").json()[-1]["id"]
+    client.put("/api/v1/playlists/turn", json={"items": [{"content_id": cid}]}, headers=PUB)
+    client.put("/api/v1/assign/device:turn", json={"playlist": "turn"}, headers=PUB)
+    r = client.get("/api/v1/device/turn/manifest", params={**wall, "panel_mounting": "270,90"}, headers=DEV)
+    # panel_mounting alias is accepted too
+    assert r.status_code == 200
+    png_r = client.get("/api/v1/device/turn/preview.png")
+    assert png_r.status_code == 200
+    img = Image.open(io.BytesIO(png_r.content)).convert("RGB")
+    assert img.size == (64, 64) and img.getpixel((0, 0)) == (255, 255, 255)
+    bad = client.get(MANIFEST, params={**WALL, "panel_rotations": "45,0"}, headers=DEV)
+    assert bad.status_code == 400
+    mixed = client.get(MANIFEST, params={**WALL, "panel_rotations": "0,90"}, headers=DEV)
+    assert mixed.status_code == 400
