@@ -8,9 +8,22 @@ the digits. "Looks right" is not a gate. A measured one is.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 import wall4
 from wall4 import H, W
+
+TARGET = datetime(2030, 6, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2030, 6, 1, 11, 45, tzinfo=timezone.utc)
+
+
+def _countdown():
+    return wall4.render_countdown(NOW, TARGET, "LAUNCH")
+
+
+def _reached():
+    return wall4.render_reached("LAUNCH")
 
 
 def _boxes(render) -> list[tuple[str, int, int, int, int]]:
@@ -24,12 +37,12 @@ def test_no_text_overlap_on_the_gamecast() -> None:
 
 
 def test_no_text_overlap_on_the_countdown() -> None:
-    wall4.render_countdown()
+    _countdown()
     assert wall4.overlaps() == []
 
 
-def test_no_text_overlap_on_the_newyear() -> None:
-    wall4.render_newyear()
+def test_no_text_overlap_on_the_reached_screen() -> None:
+    _reached()
     assert wall4.overlaps() == []
 
 
@@ -53,11 +66,7 @@ def test_gamecast_survives_score_spreads(away: int, home: int) -> None:
 
 
 def test_every_box_is_inside_the_canvas() -> None:
-    for render in (
-        wall4.render_gamecast,
-        wall4.render_countdown,
-        wall4.render_newyear,
-    ):
+    for render in (wall4.render_gamecast, _countdown, _reached):
         render()
         for label, x0, y0, x1, y1 in wall4._BOXES:
             assert 0 <= x0 and x1 <= W, f"{label} runs off the width"
@@ -79,5 +88,5 @@ def test_gamecast_text_never_sits_in_the_field_or_the_bar() -> None:
 
 def test_screens_are_the_wall_size() -> None:
     assert wall4.render_gamecast().size == (W, H)
-    assert wall4.render_countdown().size == (W, H)
-    assert wall4.render_newyear().size == (W, H)
+    assert _countdown().size == (W, H)
+    assert _reached().size == (W, H)

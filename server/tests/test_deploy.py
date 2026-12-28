@@ -1,14 +1,13 @@
-"""Deploy starters: generic units point at the tracked repo and carry PATH."""
+"""Deploy starter: the switchboard unit points at the tracked repo and carries PATH."""
 
 from pathlib import Path
 
 DEPLOY = Path(__file__).resolve().parents[2] / "tools" / "wall" / "deploy"
 
 
-def test_generic_units_exist_and_point_at_this_repos_tools_wall():
+def test_switchboard_unit_exists_and_points_at_this_repos_tools_wall():
     expected = {
         "led-switchboard.service": "switchboard.py",
-        "led-countdown.service": "countdown_loop.py",
     }
     for name, script in expected.items():
         text = (DEPLOY / name).read_text()
@@ -21,10 +20,8 @@ def test_generic_units_exist_and_point_at_this_repos_tools_wall():
     readme = (DEPLOY / "README.md").read_text()
     assert "systemctl --user" in readme
     assert "<date>" not in readme
+    assert "<ISO8601>" in readme and "--target" in readme and "--level" in readme
 
 
 def test_deploy_contains_only_generic_units():
-    assert {p.name for p in DEPLOY.glob("*.service")} == {
-        "led-switchboard.service",
-        "led-countdown.service",
-    }
+    assert {p.name for p in DEPLOY.glob("*.service")} == {"led-switchboard.service"}

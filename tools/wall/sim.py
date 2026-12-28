@@ -1,7 +1,8 @@
 """Simulate what the wall will actually show: quantize like the server does,
 undo the per-panel 180 flips, and print ASCII + save an upscaled PNG.
 
-    uv run python sim.py countdown --geometry 64x128 --ascii
+    uv run python sim.py countdown --geometry 64x128 --ascii \
+        --target 2030-06-01T12:00:00+00:00 --label LAUNCH
     uv run python sim.py nflgamecast --geometry 64x128
 
 This is a look-check for layout, not a verification of what the board is being
@@ -17,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+from countdown import parse_target
 from PIL import Image
 
 # the server package, two levels up from tools/wall
@@ -46,10 +48,23 @@ def palette() -> np.ndarray:
 
 
 def quantized(
-    module, now: datetime | None, profile: Profile, screen: str | None = None
+    module,
+    now: datetime | None,
+    profile: Profile,
+    screen: str | None = None,
+    target: datetime | None = None,
+    label: str = "",
 ) -> np.ndarray:
     if screen:
-        img = getattr(module, f"render_{screen}")()
+        fn = getattr(module, f"render_{screen}")
+        if screen == "countdown":
+            img = fn(now, target, label)
+        elif screen == "reached":
+            img = fn(label)
+        else:
+            img = fn()
+    elif module.__name__ in ("countdown", "countdown_tall", "wall4"):
+        img = module.render(now, target, label)
     else:
         img = module.render(now)
     arr = np.asarray(img.convert("RGB"), dtype=np.uint8)
@@ -72,18 +87,22 @@ def main() -> int:
         "(copy it from what the board's manifest poll reports)",
     )
     ap.add_argument("--at", default=None, help="ISO local time, default now")
+    ap.add_argument("--target", default=None, help="ISO8601 target for countdown renderers")
+    ap.add_argument("--label", default="", help="event label for countdown renderers")
+    ap.add_argument("--tz", default=None, help="IANA timezone for a naive --target")
     ap.add_argument("--out", default="/tmp/sim.png")
     ap.add_argument("--ascii", action="store_true")
     ap.add_argument(
         "--screen",
         default=None,
         help="renderer to call instead of render(now): wall4.py has "
-        "countdown, happy and gamecast (see render_<name>)",
+        "countdown, reached and gamecast (see render_<name>)",
     )
     a = ap.parse_args()
 
     module = importlib.import_module(a.module)
     now = datetime.fromisoformat(a.at) if a.at else None
+    target = parse_target(a.target, a.tz) if a.target else None
     width, height, rotations = GEOMETRIES[a.geometry]
     if a.rotations:
         rotations = tuple(int(v) for v in a.rotations.split(","))
@@ -96,7 +115,7 @@ def main() -> int:
         panel_height=32,
         panel_rotations=rotations,
     )
-    rgb = quantized(module, now, profile, a.screen)
+    rgb = quantized(module, now, profile, a.screen, target, a.label)
     scale = max(1, 512 // width)
     Image.fromarray(rgb).resize((width * scale, height * scale), Image.NEAREST).save(
         a.out

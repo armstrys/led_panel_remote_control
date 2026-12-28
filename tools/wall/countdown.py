@@ -1,13 +1,15 @@
-"""Countdown-to-midnight clock for the LED wall (64x64).
+"""Countdown clock for the LED wall (64x64).
 
-     DAYS       label, the biggest size that fits
+Caller supplies the target and label — there is no built-in date or event:
+
+     label      the event name, the biggest size that fits
        5        the number, huge
-    03:35       hours:minutes left, Pacific time
+    03:35       hours:minutes left, in the target's timezone
    =====>       bar: progress through the current hour
 
 Legibility rules learned the hard way on this wall:
   * nothing below ~18 px - the first draft's 8 px captions quantized into mush
-    ("NEW YEAR" came off the glass as "NIKAIR"), so no caption rows at all;
+    (a short label came off the glass as "NIKAIR"), so no caption rows at all;
   * three lines, one idea each, sized to fill the height rather than sit in
     hard-coded bands.
 
@@ -20,6 +22,7 @@ Drawn for the viewer; the server gamma-corrects, dithers and quantizes.
 
 from __future__ import annotations
 
+import argparse
 import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -28,12 +31,24 @@ from PIL import Image, ImageDraw, ImageFont
 
 W, H = 64, 64
 BAR_H = 4
-TZ = ZoneInfo("America/Los_Angeles")
-TARGET = datetime(2027, 1, 1, 0, 0, 0, tzinfo=TZ)
 
 WHITE = (255, 255, 255)
 DIM = (200, 200, 200)
 ACCENT = (255, 196, 0)  # gold; reads cleanly after gamma 2.6 quantization
+
+
+def parse_target(value: str, tz_name: str | None = None) -> datetime:
+    """Parse an ISO8601 target; it needs an offset or an explicit --tz."""
+    dt = datetime.fromisoformat(value)
+    if tz_name:
+        tz = ZoneInfo(tz_name)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=tz)
+        else:
+            dt = dt.astimezone(tz)
+    elif dt.tzinfo is None:
+        raise ValueError("target needs a UTC offset or --tz")
+    return dt
 
 
 def font(size: int) -> ImageFont.FreeTypeFont:
@@ -74,9 +89,9 @@ def fit(s: str, max_size: int, max_width: int = 62, min_size: int = 10) -> int:
     return size
 
 
-def remaining(now: datetime) -> tuple[int, int, int]:
-    """(days, hours, minutes); clamps at zero after midnight."""
-    total = max(0, int((TARGET - now).total_seconds()))
+def remaining(now: datetime, target: datetime) -> tuple[int, int, int]:
+    """(days, hours, minutes); clamps at zero after the target."""
+    total = max(0, int(target.timestamp() - now.timestamp()))
     days, rest = divmod(total, 86400)
     hours, rest = divmod(rest, 3600)
     return days, hours, rest // 60
@@ -95,34 +110,38 @@ def stack(img: Image.Image, lines: list[tuple[str, int, tuple]], gap: int = 2) -
         y += h + gap
 
 
-def render(now: datetime | None = None) -> Image.Image:
-    now = now or datetime.now(TZ)
+def render(
+    now: datetime | None = None,
+    target: datetime | None = None,
+    label: str = "",
+) -> Image.Image:
+    if target is None:
+        raise ValueError("target is required")
+    now = now or datetime.now(target.tzinfo)
     img = Image.new("RGB", (W, H), (0, 0, 0))
     d = ImageDraw.Draw(img)
+    header = [(label, 12, DIM)] if label else []
 
-    if now >= TARGET:
-        stack(img, [("HAPPY", 18, ACCENT), ("NEW", 26, WHITE), ("YEAR", 26, WHITE)])
+    if target.timestamp() - now.timestamp() <= 0:
+        stack(img, header + [("0", 30, ACCENT), ("MINUTES", 14, DIM)])
         return img
 
-    days, hours, minutes = remaining(now)
+    days, hours, minutes = remaining(now, target)
 
     if days > 0:
-        lines = [
-            ("NEW YEAR", 12, DIM),
+        lines = header + [
             (str(days), 30, ACCENT),
             ("DAY" if days == 1 else "DAYS", 16, DIM),
             (f"{hours:02d}:{minutes:02d}", 16, WHITE),
         ]
     elif hours > 0:
-        lines = [
-            ("NEW YEAR", 12, DIM),
+        lines = header + [
             (str(hours), 30, ACCENT),
             ("HOUR" if hours == 1 else "HOURS", 16, DIM),
             (f"{minutes:02d} MIN", 14, WHITE),
         ]
     else:
-        lines = [
-            ("NEW YEAR", 12, DIM),
+        lines = header + [
             (str(minutes), 30, ACCENT),
             ("MINUTE" if minutes == 1 else "MINUTES", 14, DIM),
         ]
@@ -137,12 +156,21 @@ def render(now: datetime | None = None) -> Image.Image:
 
 
 def main() -> int:
-    out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/countdown.png"
-    now = datetime.now(TZ)
-    render(now).save(out)
-    days, hours, minutes = remaining(now)
-    print(f"{now:%Y-%m-%d %H:%M %Z} -> {days}d {hours:02d}:{minutes:02d} (target {TARGET:%Y-%m-%d %H:%M %Z})")
-    print("wrote", out)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", nargs="?", default="/tmp/countdown.png")
+    ap.add_argument("--target", required=True, help="ISO8601 target with UTC offset")
+    ap.add_argument("--label", default="", help="event label above the number")
+    ap.add_argument("--tz", default=None, help="IANA timezone for a naive --target")
+    a = ap.parse_args()
+    try:
+        target = parse_target(a.target, a.tz)
+    except ValueError as exc:
+        ap.error(str(exc))
+    now = datetime.now(target.tzinfo)
+    render(now, target, a.label).save(a.out)
+    days, hours, minutes = remaining(now, target)
+    print(f"{now:%Y-%m-%d %H:%M %Z} -> {days}d {hours:02d}:{minutes:02d} (target {target:%Y-%m-%d %H:%M %Z})")
+    print("wrote", a.out)
     return 0
 
 
