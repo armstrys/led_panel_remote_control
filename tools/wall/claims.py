@@ -9,13 +9,15 @@ except switchboard.py, so two services can never fight over the device.
 
 Priority is the whole policy in one number:
 
+    1000 a human pick from /manage (permanent until "Resume automatic")
     200  a human asked for this right now (a one-off note, a card)
     100  live gamecast (a game in progress)
      80  countdown / date-driven event
      30  ambient (clock, weather, sunrise, uptime)
 
 Ties break on expiry (the claim that lives longer wins), then on name, so the
-choice is deterministic and reproducible in a test.
+choice is deterministic and reproducible in a test. A permanent claim has
+`expires_at = None` and never expires.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import os
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Optional
 
 STATE = Path(os.environ.get("LED_STATE", Path.home() / ".local/state/led-wall"))
 CLAIMS = STATE / "claims"
@@ -35,14 +38,20 @@ class Claim:
     name: str
     playlist: str
     priority: int
-    expires_at: float
+    expires_at: Optional[float] = None
     note: str = ""
 
 
-def claim(name: str, playlist: str, priority: int, ttl_s: float, note: str = "") -> Claim:
-    """Write (or renew) this service's claim. Called every tick by a loop."""
+def claim(
+    name: str, playlist: str, priority: int, ttl_s: Optional[float], note: str = ""
+) -> Claim:
+    """Write (or renew) this service's claim. Called every tick by a loop.
+
+    `ttl_s=None` writes a permanent claim (a human override).
+    """
     CLAIMS.mkdir(parents=True, exist_ok=True)
-    c = Claim(name, playlist, int(priority), time.time() + ttl_s, note)
+    expires_at = None if ttl_s is None else time.time() + ttl_s
+    c = Claim(name, playlist, int(priority), expires_at, note)
     tmp = CLAIMS / f".{name}.tmp"
     tmp.write_text(json.dumps(asdict(c)))
     tmp.replace(CLAIMS / f"{name}.json")  # atomic: a reader never sees half a file
@@ -65,23 +74,46 @@ def load(now: float | None = None) -> list[Claim]:
         return out
     for path in sorted(CLAIMS.glob("*.json")):
         try:
-            c = Claim(**json.loads(path.read_text()))
+            raw = json.loads(path.read_text())
+            expires_at = raw.get("expires_at")
+            if expires_at is not None:
+                expires_at = float(expires_at)
+            c = Claim(
+                name=raw["name"],
+                playlist=raw["playlist"],
+                priority=int(raw["priority"]),
+                expires_at=expires_at,
+                note=raw.get("note", ""),
+            )
+            if c.expires_at is not None and c.expires_at <= now:
+                path.unlink(missing_ok=True)
+                continue
         except Exception:  # noqa: BLE001 - a bad claim file must not stop the sweep
-            path.unlink(missing_ok=True)
-            continue
-        if c.expires_at <= now:
             path.unlink(missing_ok=True)
             continue
         out.append(c)
     return out
 
 
+def key(c: Claim) -> tuple:
+    """Sort key: priority, then longest life (permanent = infinite), then name."""
+    expires = float("inf") if c.expires_at is None else float(c.expires_at)
+    return (c.priority, expires, c.name)
+
+
+def pick(candidates: list[Claim], now: float | None = None) -> Claim | None:
+    """Best live claim from an already-loaded list (local + server claims)."""
+    now = now if now is not None else time.time()
+    live = [
+        c for c in candidates
+        if c.expires_at is None or float(c.expires_at) > now
+    ]
+    return max(live, key=key) if live else None
+
+
 def winner(now: float | None = None) -> Claim | None:
     """The claim the wall should be showing: highest priority, then longest life."""
-    live = load(now)
-    if not live:
-        return None
-    return max(live, key=lambda c: (c.priority, c.expires_at, c.name))
+    return pick(load(now), now)
 
 
 if __name__ == "__main__":
@@ -95,6 +127,7 @@ if __name__ == "__main__":
     else:
         now = time.time()
         for c in sorted(load(now), key=lambda c: -c.priority):
-            print(f"{c.priority:4} {c.name:12} {c.playlist:14} {c.expires_at - now:6.0f}s left  {c.note}")
+            left = "never" if c.expires_at is None else f"{c.expires_at - now:6.0f}s"
+            print(f"{c.priority:4} {c.name:12} {c.playlist:14} {left:>8} left  {c.note}")
         w = winner(now)
         print("winner:", w.name if w else "(nobody)")

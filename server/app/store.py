@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS variants(
     key TEXT PRIMARY KEY, blob_hash TEXT NOT NULL, meta TEXT NOT NULL,
     last_used TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS claims(
+    name TEXT PRIMARY KEY, playlist TEXT NOT NULL, priority INTEGER NOT NULL,
+    expires_at REAL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'manual'
+);
 """
 
 
@@ -55,6 +60,8 @@ class Store:
                 "ALTER TABLE devices ADD COLUMN panel_height INTEGER",
                 "ALTER TABLE devices ADD COLUMN panel_rotations TEXT",
                 "ALTER TABLE devices ADD COLUMN migrate_url TEXT",
+                "ALTER TABLE claims ADD COLUMN created_at TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE claims ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'",
             ):
                 try:
                     con.execute(statement)
@@ -221,6 +228,7 @@ class Store:
                 "playlist": r["playlist"],
                 "brightness": r["brightness"],
                 "fade_ms": r["fade_ms"],
+                "poll_interval_ms": r["poll_interval_ms"],
             }
             for r in rows
         ]
@@ -352,6 +360,58 @@ class Store:
                 }
             )
         return out
+
+    # ---- claims ----
+
+    def put_claim(
+        self,
+        name: str,
+        playlist: str,
+        priority: int,
+        expires_at: float | None,
+        note: str = "",
+        source: str = "manual",
+    ) -> dict:
+        with self._db() as con:
+            con.execute(
+                "INSERT INTO claims(name, playlist, priority, expires_at, note, created_at, source)"
+                " VALUES (?,?,?,?,?,?,?)"
+                " ON CONFLICT(name) DO UPDATE SET playlist=excluded.playlist,"
+                " priority=excluded.priority, expires_at=excluded.expires_at,"
+                " note=excluded.note, source=excluded.source",
+                (name, playlist, int(priority), expires_at, note, now_iso(), source),
+            )
+            row = con.execute("SELECT * FROM claims WHERE name=?", (name,)).fetchone()
+        return self._claim_row(row)
+
+    def list_claims(self, now: float | None = None) -> list[dict]:
+        now = time.time() if now is None else now
+        with self._db() as con:
+            rows = con.execute("SELECT * FROM claims ORDER BY name").fetchall()
+            live = []
+            for r in rows:
+                if r["expires_at"] is not None and r["expires_at"] <= now:
+                    con.execute("DELETE FROM claims WHERE name=?", (r["name"],))
+                else:
+                    live.append(self._claim_row(r))
+        return live
+
+    def delete_claim(self, name: str) -> bool:
+        with self._db() as con:
+            cur = con.execute("DELETE FROM claims WHERE name=?", (name,))
+        return cur.rowcount > 0
+
+    @staticmethod
+    def _claim_row(row) -> dict:
+        return {
+            "name": row["name"],
+            "playlist": row["playlist"],
+            "priority": row["priority"],
+            "expires_at": row["expires_at"],
+            "note": row["note"],
+            "created_at": row["created_at"],
+            "source": row["source"],
+        }
 
     # ---- blobs and variants ----
 

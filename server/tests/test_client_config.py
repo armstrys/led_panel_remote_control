@@ -25,6 +25,10 @@ def test_settings_defaults_are_overlaid_by_pushed_values():
     assert merged["server_url"] == "http://new:8080"
     assert merged["device_id"] == "wall-b"
     assert merged["device_token"] == "tok"  # untouched
+    # geometry from NVM overlays settings.toml too (reboot-applied push)
+    geo = cfg.merge(base, {"panel_rotations": "270,90", "rotation": 90})
+    assert geo["panel_rotations"] == "270,90" and geo["rotation"] == 90
+    assert geo["panel_width"] == 64
 
 
 def test_validate_accepts_pushable_and_rejects_the_rest():
@@ -43,6 +47,28 @@ def test_validate_accepts_pushable_and_rejects_the_rest():
             cfg.validate(bad)
     with pytest.raises(ValueError):
         cfg.validate(["not", "a", "dict"])
+
+
+def test_validate_accepts_geometry_and_classifies_reboot():
+    cfg = load()
+    live = cfg.validate({"panel_rotations": "270, 90", "rotation": 90, "mirror": True})
+    assert live == {"panel_rotations": "270,90", "rotation": 90, "mirror": True}
+    assert cfg.needs_reset(live) is False
+    resize = cfg.validate({
+        "panel_width": 32, "panel_height": 64, "panels_across": 2,
+        "panels_down": 1, "max_clip_bytes": 65536,
+    })
+    assert resize["panels_across"] == 2 and cfg.needs_reset(resize) is True
+    for bad in (
+        {"panel_rotations": "45"},
+        {"panel_rotations": 90},
+        {"rotation": 45},
+        {"mirror": "yes"},
+        {"panel_width": 0},
+        {"max_clip_bytes": 8},
+    ):
+        with pytest.raises(ValueError):
+            cfg.validate(bad)
 
 
 def test_nvm_record_round_trip_and_absent_nvm():

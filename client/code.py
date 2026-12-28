@@ -22,31 +22,31 @@ import wifi
 import net
 from palette import PALETTE
 
-# One panel's pixels; the wall is PANELS_ACROSS x PANELS_DOWN of them.
-PANEL_WIDTH = int(os.getenv("PANEL_WIDTH", 64))
-PANEL_HEIGHT = int(os.getenv("PANEL_HEIGHT", 32))
-PANELS_ACROSS = int(os.getenv("PANELS_ACROSS", 1))
-PANELS_DOWN = int(os.getenv("PANELS_DOWN", 1))
+# Values pushed to the board over HTTP (config.py) win over settings.toml and are
+# kept in NVM so they survive a reboot. Geometry rides the same record: live
+# keys (rotation/mirror/panel_rotations) apply on the next poll, sizes reset.
+CONF = cfgmod.merge(cfgmod.defaults(os.getenv), cfgmod.load_nvm(microcontroller.nvm))
+PANEL_WIDTH = int(CONF["panel_width"])
+PANEL_HEIGHT = int(CONF["panel_height"])
+PANELS_ACROSS = int(CONF["panels_across"])
+PANELS_DOWN = int(CONF["panels_down"])
 # Per panel in chain order (panel 1 = the one with the controller plugged in):
-# the 180 degree flip that undoes an upside-down mounting. Rendered server-side.
-PANEL_ROTATIONS = os.getenv("PANEL_ROTATIONS", "")
-ROTATION = int(os.getenv("ROTATION", 0))
-MIRROR = 1 if str(os.getenv("MIRROR", "false")).lower() in ("true", "1") else 0
+# clockwise correction 0/90/180/270 applied server-side.
+PANEL_ROTATIONS = str(CONF.get("panel_rotations") or "")
+ROTATION = int(CONF["rotation"])
+MIRROR = 1 if CONF["mirror"] else 0
 # Address lines a panel needs: rows are driven in two groups (R1/R2), so
 # addresses = PANEL_HEIGHT // 2 -> log2 of that. 64x32 -> 4 (A-D), 64x64 -> 5.
 ADDR_PINS = (PANEL_HEIGHT // 2).bit_length() - 1
 W = PANEL_WIDTH * PANELS_ACROSS
 H = PANEL_HEIGHT * PANELS_DOWN
-MAX_CLIP_BYTES = int(os.getenv("MAX_CLIP_BYTES", 131072))
+MAX_CLIP_BYTES = int(CONF["max_clip_bytes"])
 CONFIG_PORT = int(os.getenv("CONFIG_PORT", 8088))
 # Bearer key a config push must present; unset means the endpoint accepts nothing.
 CONFIG_KEY = os.getenv("CONFIG_KEY", "")
 SSID = os.getenv("CIRCUITPY_WIFI_SSID")
 PASSWORD = os.getenv("CIRCUITPY_WIFI_PASSWORD")
 
-# Values pushed to the board over HTTP (config.py) win over settings.toml and are
-# kept in NVM so they survive a reboot.
-CONF = cfgmod.merge(cfgmod.defaults(os.getenv), cfgmod.load_nvm(microcontroller.nvm))
 SERVER_URL = CONF["server_url"]
 DEVICE_ID = CONF["device_id"]
 TOKEN = CONF["device_token"]
@@ -56,16 +56,23 @@ RETRY_MAX_S = 30.0
 BRIGHTNESS_STEPS = 32  # a 256-entry repalette costs ~6 ms on the board
 
 
-def manifest_path(device_id=None):
+def manifest_path(device_id=None, conf=None):
+    c = conf or CONF
+    device = device_id or c["device_id"]
+    width = int(c["panel_width"]) * int(c["panels_across"])
+    height = int(c["panel_height"]) * int(c["panels_down"])
+    rotation = int(c["rotation"])
+    mirror = 1 if c["mirror"] else 0
+    budget = int(c["max_clip_bytes"])
     path = (
-        f"/api/v1/device/{device_id or DEVICE_ID}/manifest?width={W}&height={H}"
-        f"&rotation={ROTATION}&mirror={MIRROR}&max_clip_bytes={MAX_CLIP_BYTES}"
+        f"/api/v1/device/{device}/manifest?width={width}&height={height}"
+        f"&rotation={rotation}&mirror={mirror}&max_clip_bytes={budget}"
     )
-    if PANEL_ROTATIONS:
-        path += (
-            f"&panel_width={PANEL_WIDTH}&panel_height={PANEL_HEIGHT}"
-            f"&panel_rotations={PANEL_ROTATIONS}"
-        )
+    rotations = str(c.get("panel_rotations") or c.get("panel_mounting") or "")
+    if rotations:
+        pw = int(c["panel_width"])
+        ph = int(c["panel_height"])
+        path += f"&panel_width={pw}&panel_height={ph}&panel_rotations={rotations}"
     return path
 
 
@@ -153,10 +160,18 @@ def handle_control(listener, state, conf, apply):
                     "nvm_bytes": len(microcontroller.nvm) if microcontroller.nvm else 0,
                     "mdns": state.get("mdns", False),
                     "config_port": CONFIG_PORT if state.get("control") else 0,
-                    "geometry": {"width": W, "height": H, "rotation": ROTATION,
-                                 "mirror": MIRROR, "panel_width": PANEL_WIDTH,
-                                 "panel_height": PANEL_HEIGHT,
-                                 "panel_rotations": PANEL_ROTATIONS},
+                    "geometry": {
+                        "width": int(conf["panel_width"]) * int(conf["panels_across"]),
+                        "height": int(conf["panel_height"]) * int(conf["panels_down"]),
+                        "rotation": int(conf["rotation"]),
+                        "mirror": 1 if conf["mirror"] else 0,
+                        "panel_width": int(conf["panel_width"]),
+                        "panel_height": int(conf["panel_height"]),
+                        "panels_across": int(conf["panels_across"]),
+                        "panels_down": int(conf["panels_down"]),
+                        "panel_rotations": str(conf.get("panel_rotations") or ""),
+                        "max_clip_bytes": int(conf["max_clip_bytes"]),
+                    },
                 })
             elif method == "PUT":
                 try:
@@ -176,8 +191,13 @@ def handle_control(listener, state, conf, apply):
                 record = dict(cfgmod.load_nvm(microcontroller.nvm) or {})
                 record.update(patch)
                 saved = cfgmod.save_nvm(microcontroller.nvm, record)
-                apply(patch)
-                _reply(conn, 200, {"changed": sorted(patch.keys()), "saved": saved})
+                reset = cfgmod.needs_reset(patch)
+                if not reset:
+                    apply(patch)
+                else:
+                    state["reboot"] = True
+                _reply(conn, 200, {"changed": sorted(patch.keys()),
+                                   "saved": saved, "reboot": reset})
             else:
                 _reply(conn, 405, {"detail": "use GET or PUT"})
         else:
@@ -290,17 +310,17 @@ def main():
     }
     state["host"], state["port"] = net.split_url(state["conf"]["server_url"])
     state["auth"] = {"Authorization": "Bearer " + state["conf"]["device_token"]}
-    state["path"] = manifest_path(state["conf"]["device_id"])
+    state["path"] = manifest_path(conf=state["conf"])
     apply_level(palette, 0.0)  # boot dark; the first manifest fades up
 
     def apply_config(patch):
-        """A config push arrived: switch servers without a reboot."""
+        """A config push arrived: switch servers or geometry without a reboot."""
         conf = state["conf"]
         for key, value in patch.items():
             conf[key] = value
         state["host"], state["port"] = net.split_url(conf["server_url"])
         state["auth"] = {"Authorization": "Bearer " + conf["device_token"]}
-        state["path"] = manifest_path(conf["device_id"])
+        state["path"] = manifest_path(conf=conf)
         state["etag"] = None
         state["next_poll"] = 0.0
         state["backoff"] = 0.0
@@ -318,6 +338,9 @@ def main():
     def tick():
         if poller is not None and poller.poll(0):
             handle_control(listener, state, state["conf"], apply_config)
+        if state.get("reboot"):
+            print("geometry changed: resetting")
+            microcontroller.reset()
         target = state["target"]
         if target is None:
             return

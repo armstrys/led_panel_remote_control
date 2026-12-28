@@ -107,3 +107,27 @@ def test_unknown_winner_playlist_falls_back_instead_of_stalling(client, device):
     claims.claim("ghost", "ghost", 100, 60)
     assert switchboard.tick(client, DEVICE, "idle") == "idle"
     assert assignment(client) == "idle"
+
+
+def test_manual_claim_on_the_server_beats_services_until_resumed(client, device):
+    claims.claim("gamecast", "countdown", 100, 60)
+    # a human pick from /manage is a permanent p1000 claim on the server
+    r = client.put(
+        "/api/v1/claims/manual",
+        headers=PUB,
+        json={"playlist": "card", "priority": 1000, "ttl_s": None,
+              "note": "picked on /manage"},
+    )
+    assert r.status_code == 200 and r.json()["expires_at"] is None
+    assert switchboard.tick(client, DEVICE, "idle") == "card"
+    assert assignment(client) == "card"
+    # claims list exposes it read-only, including the mirrored service claim
+    listed = {c["name"]: c for c in client.get("/api/v1/claims").json()}
+    assert listed["manual"]["priority"] == 1000 and listed["manual"]["source"] == "manual"
+    assert listed["gamecast"]["source"] == "service"
+
+    # Resume automatic deletes the manual claim; the service takes over again
+    assert client.delete("/api/v1/claims/manual", headers=PUB).status_code == 200
+    assert switchboard.tick(client, DEVICE, "idle", "card") == "countdown"
+    assert assignment(client) == "countdown"
+    assert "manual" not in {c["name"] for c in client.get("/api/v1/claims").json()}

@@ -8,7 +8,8 @@ PANEL_WIDTH = 64        # one panel's pixels
 PANEL_HEIGHT = 32
 PANELS_ACROSS = 1       # wall = PANELS_ACROSS x PANELS_DOWN panels
 PANELS_DOWN = 1
-PANEL_ROTATIONS = ""    # per panel, chain order: "180,0" = panel 1 upside down
+PANEL_ROTATIONS = ""    # per panel, chain order, clockwise correction 0/90/180/270: "270,90"
+PANEL_MOUNTING = ""     # optional alias for PANEL_ROTATIONS (same per-panel axis)
 ROTATION = 0            # how the whole wall is turned: 0/90/180/270 clockwise
 MIRROR = false          # whole-wall horizontal flip; both rendered server-side
 MAX_CLIP_BYTES = 131072   # frame-buffer budget, sent as max_clip_bytes

@@ -17,19 +17,22 @@ def render_clip(
     playlist: str,
     profile: render.Profile,
     max_clip_bytes: int,
-) -> tuple[dict | None, bool]:
+) -> tuple[dict | None, bool, int]:
     """Flatten a playlist into one cached .zclip for this device profile."""
     items = store.get_playlist(playlist)
     if not items:
-        return None, False
+        return None, False, 0
 
     resolved = []
+    missing = 0
     for item in items:
         content = store.get_content(item["content_id"])
-        if content:  # deleted sources are skipped, per spec §5
+        if content:
             resolved.append((content, item.get("duration_ms")))
+        else:  # deleted sources are skipped, per spec §5, but flagged
+            missing += 1
     if not resolved:
-        return None, False
+        return None, False, missing
 
     fingerprint = _sha(
         json.dumps(
@@ -59,7 +62,7 @@ def render_clip(
                 frames.append(render.render_frame(rgb, profile))
                 durations.append(duration)
         if not frames:
-            return None, True
+            return None, True, missing
         truncated = len(frames) < available
         data = zclip.pack(frames, durations, profile.width, profile.height)
         blob_hash = _sha(data)
@@ -77,7 +80,7 @@ def render_clip(
         "frame_count": meta["frame_count"],
         "duration_ms": meta["duration_ms"],
     }
-    return clip, bool(meta["truncated"])
+    return clip, bool(meta["truncated"]), missing
 
 
 def resolve(
@@ -110,14 +113,15 @@ def build(
     playlist, brightness, fade_ms, poll_interval_ms = resolve(
         store, settings, device_id
     )
-    clip, truncated = (None, False)
+    clip, truncated, missing = (None, False, 0)
     if playlist:
-        clip, truncated = render_clip(store, playlist, profile, max_clip_bytes)
+        clip, truncated, missing = render_clip(store, playlist, profile, max_clip_bytes)
     payload = {
         "poll_interval_ms": poll_interval_ms,
         "brightness": brightness,
         "fade_ms": fade_ms,
         "truncated": truncated,
+        "missing": missing,
         "clip": clip,
         # one-shot: queued by POST /api/v1/devices/{id}/migrate; the caller takes
         # it, so a preview of the wall cannot swallow a pending move

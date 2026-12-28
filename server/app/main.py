@@ -4,6 +4,7 @@ import io
 import json
 import re
 import secrets
+import time
 
 from fastapi import (
     Depends,
@@ -20,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from . import ingest, manage, manifest, page, preview, render
+from . import ingest, manage, manifest, page, preview, render, zclip
 from .config import Settings
 from .store import Store
 
@@ -47,6 +48,15 @@ class AssignBody(BaseModel):
     # 500 ms floor: with no clip assigned the client would otherwise poll in a
     # tight loop
     poll_interval_ms: int | None = Field(default=None, ge=500, le=3_600_000)
+
+
+class ClaimBody(BaseModel):
+    playlist: str = Field(min_length=1)
+    priority: int = Field(default=100, ge=0, le=10_000)
+    # None = a human override that does not expire
+    ttl_s: float | None = Field(default=None, gt=0)
+    note: str = ""
+    source: str = "manual"
 
 
 def _strip_etag(value: str) -> str:
@@ -126,17 +136,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 values = tuple(int(v) for v in panel_rotations.split(",") if v != "")
             except ValueError:
-                raise HTTPException(status_code=400, detail="panel_rotations must be 0 or 180 values")
+                raise HTTPException(
+                    status_code=400, detail="panel_rotations must be 0, 90, 180 or 270 values"
+                )
             if len(values) != count:
                 raise HTTPException(
                     status_code=400,
                     detail=f"panel_rotations needs {count} entries for {count} panels, got {len(values)}",
                 )
-            if any(v not in (0, 180) for v in values):
-                raise HTTPException(status_code=400, detail="panel_rotations values must be 0 or 180")
-        return render.Profile(
+            if any(v not in (0, 90, 180, 270) for v in values):
+                raise HTTPException(
+                    status_code=400, detail="panel_rotations values must be 0, 90, 180 or 270"
+                )
+        profile = render.Profile(
             width, height, rotation, bool(mirror), panel_width, panel_height, values
         )
+        try:
+            render.panel_layout(profile)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return profile
 
     # ---- health ----
 
@@ -156,6 +175,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         panel_width: int | None = Query(default=None, ge=1, le=255),
         panel_height: int | None = Query(default=None, ge=1, le=255),
         panel_rotations: str | None = Query(default=None),
+        panel_mounting: str | None = Query(default=None),
         max_clip_bytes: int | None = Query(default=None, ge=12),
         if_none_match: str | None = Header(default=None, alias="If-None-Match"),
     ):
@@ -169,6 +189,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="rotation must be 0, 90, 180 or 270")
         if mirror not in (0, 1):
             raise HTTPException(status_code=400, detail="mirror must be 0 or 1")
+        if panel_rotations is None:
+            panel_rotations = panel_mounting
         profile = _profile(width, height, rotation, mirror, panel_width, panel_height, panel_rotations)
         budget = min(max_clip_bytes or settings.max_clip_bytes, settings.max_clip_bytes)
         store.upsert_device(device_id, profile, budget)
@@ -222,7 +244,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def _preview_device(device_id: str) -> dict:
         device = store.get_device(device_id)
         if device is None:
-            raise HTTPException(status_code=404, detail=f"device {device_id} has never polled")
+            raise HTTPException(status_code=404, detail="unknown device")
         return device
 
     @app.get("/", response_class=HTMLResponse)
@@ -236,15 +258,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/manage", response_class=HTMLResponse)
     def manage_page():
-        """The edit page. A shell only: it holds no data, and every request it
-        makes carries a publish token the user pastes in. Same origin, so the
-        only thing an unauthenticated visitor can read is the empty form."""
+        """The human dashboard. Reads load from the public read-only API; a
+        publish key is asked for only to edit and kept in sessionStorage."""
         return HTMLResponse(manage.manage_shell())
 
     @app.get("/api/v1/preview/devices")
     def preview_devices():
-        """Public device list for the preview page: the same fields as the
-        preview payload's `device` block, and no more."""
+        """Public device list for the preview and manage pages: read-only
+        geometry, liveness and budget, and nothing writable."""
         out = []
         for d in store.list_devices():
             _, _, _, poll_interval_ms = manifest.resolve(store, settings, d["id"])
@@ -261,6 +282,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "last_seen": d["last_seen"],
                     "assignment": d["assignment"],
                     "online": preview.is_online(d["last_seen"], poll_interval_ms),
+                    "poll_interval_ms": poll_interval_ms,
+                    "max_clip_bytes": d["max_clip_bytes"],
                 }
             )
         return out
@@ -274,7 +297,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             data, clip = preview.png(store, settings, _preview_device(device_id), frame)
         except LookupError:
-            raise HTTPException(status_code=404, detail="no clip is assigned to this device")
+            raise HTTPException(status_code=404, detail="no assignment")
         return Response(
             content=data,
             media_type="image/png",
@@ -286,7 +309,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             data, clip = preview.gif(store, settings, _preview_device(device_id))
         except LookupError:
-            raise HTTPException(status_code=404, detail="no clip is assigned to this device")
+            raise HTTPException(status_code=404, detail="no assignment")
         return Response(
             content=data,
             media_type="image/gif",
@@ -327,7 +350,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "created_at": row["created_at"],
         }
 
-    @app.get("/api/v1/content", dependencies=[Depends(require_publish)])
+    @app.get("/api/v1/content")
     def list_content():
         return [
             {k: c[k] for k in ("id", "name", "frame_count", "created_at")}
@@ -343,7 +366,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "base_durations_ms": content["base_durations"]
         }
 
-    @app.get("/api/v1/content/{content_id}/thumb.png", dependencies=[Depends(require_publish)])
+    @app.get("/api/v1/content/{content_id}/thumb.png")
     def content_thumb(content_id: str):
         """Frame 0 of a content row, for the manage page's list."""
         content = store.get_content(content_id)
@@ -358,20 +381,57 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/v1/content/{content_id}", dependencies=[Depends(require_publish)])
-    def delete_content(content_id: str, force: bool = Query(default=False)):
+    def delete_content(
+        content_id: str,
+        force: bool = Query(default=False),
+        remove_from_playlists: bool = Query(default=False),
+    ):
         if not store.get_content(content_id):
             raise HTTPException(status_code=404, detail="content not found")
         used_by = store.content_in_use(content_id)
-        if used_by and not force:
+        if used_by and not force and not remove_from_playlists:
             raise HTTPException(
                 status_code=409,
                 detail=f"content is used by playlists: {', '.join(used_by)}; pass force=true",
             )
+        removed: list[str] = []
+        if used_by and remove_from_playlists:
+            for playlist_name in used_by:
+                items = store.get_playlist(playlist_name) or []
+                store.put_playlist(
+                    playlist_name,
+                    [i for i in items if i.get("content_id") != content_id],
+                )
+            removed = used_by
         store.delete_content(content_id)
         store.gc()
-        return {"deleted": content_id, "orphaned_playlists": used_by if force else []}
+        return {
+            "deleted": content_id,
+            "orphaned_playlists": used_by if (force and not remove_from_playlists) else [],
+            "removed_from_playlists": removed,
+        }
 
     # ---- publisher: playlists ----
+
+    def _playlist_warnings(name: str, items: list[PlaylistItem]) -> list[str]:
+        total_frames = 0
+        for item in items:
+            content = store.get_content(item.content_id)
+            if content:
+                total_frames += content["frame_count"]
+        warnings = []
+        for device in store.list_devices():
+            if device.get("assignment") != name:
+                continue
+            budget = zclip.frames_fitting(
+                device["max_clip_bytes"], device["width"], device["height"]
+            )
+            if total_frames > budget:
+                warnings.append(
+                    f"device {device['id']} holds {budget} frames at "
+                    f"{device['width']}x{device['height']}; playlist has {total_frames}"
+                )
+        return warnings
 
     @app.put("/api/v1/playlists/{name}", dependencies=[Depends(require_publish)])
     def put_playlist(name: str, body: PlaylistBody):
@@ -380,11 +440,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(
                     status_code=400, detail=f"unknown content_id {item.content_id}"
                 )
+        warnings = _playlist_warnings(name, body.items)
         store.put_playlist(name, [i.model_dump() for i in body.items])
         store.gc()
-        return {"name": name, "items": len(body.items)}
+        return {"name": name, "items": len(body.items), "warnings": warnings}
 
-    @app.get("/api/v1/playlists", dependencies=[Depends(require_publish)])
+    @app.get("/api/v1/playlists")
     def list_playlists():
         return [
             {"name": name, "items": store.get_playlist(name)} for name in store.list_playlists()
@@ -426,7 +487,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store.gc()
         return {"deleted": device_id}
 
-    @app.get("/api/v1/assignments", dependencies=[Depends(require_publish)])
+    @app.get("/api/v1/assignments")
     def list_assignments():
         return store.list_assignments()
 
@@ -436,6 +497,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"no assignment for {target}")
         store.gc()
         return {"deleted": target}
+
+    # ---- claims: who wants the wall ----
+
+    @app.get("/api/v1/claims")
+    def list_claims():
+        """Public read-only list of live claims; the manage page uses it too."""
+        return store.list_claims()
+
+    @app.put("/api/v1/claims/{name}", dependencies=[Depends(require_publish)])
+    def put_claim(name: str, body: ClaimBody):
+        expires_at = None if body.ttl_s is None else time.time() + body.ttl_s
+        return store.put_claim(
+            name, body.playlist, body.priority, expires_at, body.note, body.source
+        )
+
+    @app.delete("/api/v1/claims/{name}", dependencies=[Depends(require_publish)])
+    def delete_claim(name: str):
+        if not store.delete_claim(name):
+            raise HTTPException(status_code=404, detail=f"no claim named {name}")
+        return {"deleted": name}
 
     return app
 

@@ -21,7 +21,7 @@ from PIL import Image
 
 # the server package, two levels up from tools/wall
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "server"))
-from app.render import Profile, render_frame
+from app.render import Profile, render_frame, unorient_panels
 
 CHARS = " .:-=+*#%@"
 
@@ -54,16 +54,11 @@ def quantized(
         img = module.render(now)
     arr = np.asarray(img.convert("RGB"), dtype=np.uint8)
     frame = render_frame(arr, profile)
-    rgb = palette()[np.frombuffer(frame, dtype=np.uint8)].reshape(
-        arr.shape[0], arr.shape[1], 3
+    idx = np.frombuffer(frame, dtype=np.uint8).reshape(
+        profile.height, profile.width
     )
-    # undo the panel flips so the image reads as the eye sees it
-    panel_h = profile.panel_height
-    for idx, rot in enumerate(profile.panel_rotations):
-        if rot == 180:
-            top = idx * panel_h
-            rgb[top : top + panel_h] = rgb[top : top + panel_h][::-1, ::-1]
-    return rgb
+    idx = unorient_panels(idx, profile)
+    return palette()[idx]
 
 
 def main() -> int:

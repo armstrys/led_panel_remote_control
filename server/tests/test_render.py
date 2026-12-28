@@ -66,6 +66,52 @@ def test_single_panel_is_untouched_by_panel_orientation():
     assert plain == with_panels
 
 
+def test_quarter_turn_panels_are_mountable_and_reversible():
+    # Two 64x32 panels mounted on their side, side by side: viewer wall is
+    # 64x64, native buffer is still 64x64 (two 64x32 tiles stacked).
+    profile = render.Profile(64, 64, 0, False, 64, 32, (270, 90))
+    assert render.viewer_size(profile) == (64, 64)
+    src = rgb(64, 64, marks=[(0, 0), (32, 0), (63, 63)])
+    frame = render.render_frame(src, profile)
+    indices = np.frombuffer(frame, dtype=np.uint8).reshape(64, 64)
+    viewer = render.unorient_panels(indices, profile)
+    expected = render.quantize_rgb332(src)
+    assert np.array_equal(viewer, expected)
+
+    # A single panel on its side: viewer wall 32x64, native buffer 64x32.
+    single = render.Profile(64, 32, 0, False, 64, 32, (90,))
+    assert render.viewer_size(single) == (32, 64)
+    tall = rgb(32, 64, marks=[(0, 0), (31, 63)])
+    frame = render.render_frame(tall, single)
+    assert len(frame) == 64 * 32
+    indices = np.frombuffer(frame, dtype=np.uint8).reshape(32, 64)
+    assert np.array_equal(
+        render.unorient_panels(indices, single), render.quantize_rgb332(tall)
+    )
+
+
+def test_quarter_turn_grid_axes_swap_for_four_in_a_row():
+    # Four 64x32 panels on their side, one row: viewer 128x64, native 64x128.
+    profile = render.Profile(64, 128, 0, False, 64, 32, (90, 90, 90, 90))
+    layout = render.panel_layout(profile)
+    assert (layout["across_v"], layout["down_v"]) == (4, 1)
+    assert (layout["viewer_w"], layout["viewer_h"]) == (128, 64)
+    src = rgb(128, 64, marks=[(0, 0), (32, 0), (96, 63)])
+    frame = render.render_frame(src, profile)
+    indices = np.frombuffer(frame, dtype=np.uint8).reshape(128, 64)
+    assert np.array_equal(
+        render.unorient_panels(indices, profile), render.quantize_rgb332(src)
+    )
+
+
+def test_mixed_quarter_turn_on_rectangular_panels_is_rejected():
+    import pytest
+
+    profile = render.Profile(64, 64, 0, False, 64, 32, (0, 90))
+    with pytest.raises(ValueError, match="mix"):
+        render.panel_layout(profile)
+
+
 def test_palette_matches_spec_and_client_copy():
     palette = render.rgb332_palette()
     assert len(palette) == 256

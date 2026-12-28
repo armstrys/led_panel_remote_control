@@ -70,14 +70,39 @@ Consequences that follow:
   of a poster, not a tiny screen of its own.
 - Put a 1 px black gutter between adjacent coloured tiles: bright neighbours
   bleed into each other on the diffuser and the boundary disappears.
-- The server's `panel_rotations` only expresses 0/180 flips; a 90°/270° mounted
-  strip is not representable yet (SPEC §3, the v1 limits). A preview-only
-  stand-in can register the *viewer* geometry (`panel_width=32,
-  panel_height=64`) and the picture will be right even though a real board
-  would need the mounting axis.
+- `panel_rotations` takes a clockwise correction per panel in chain order:
+  `0`, `90`, `180` or `270`. A 90°/270° mounting swaps that panel's viewer
+  dimensions (a 64×32 panel on its side is 32×64), and the server derives the
+  viewer wall W/H from the mounted sizes. `PANEL_MOUNTING` in `settings.toml`
+  is accepted as the same per-panel axis. Use `tools/commission.py` and
+  `references/commissioning.md` rather than guessing the values.
 - Design for the worst string: the longest team abbreviation, a 3-digit score,
   `12:59`. Fit with a ladder, then clip deliberately (append `..`) — never let
   a right-aligned label grow into its neighbour.
+
+## Team logos and crests
+
+A crest is the one asset that won't survive being resized and published as-is.
+
+- **Crop to the mark first.** ESPN/team logos carry big transparent margins;
+  `Image.getchannel("A").getbbox()` → crop → centre in a square → resize, or a
+  20 px tile is 80% padding.
+- **Prefer the dark-background variant.** ESPN's `…/500/<id>.png` has a sibling
+  `…/500-dark/<id>.png` drawn for black; it is usually a brighter, simpler mark
+  at 20 px. Swap `/500/` → `/500-dark/` and fall back to the original if 404.
+- **Pre-invert the gamma for the logo.** The server applies `v**2.6` before
+  quantizing, so a mid-tone purple or gold collapses to black. Apply
+  `255 * (v/255)**(1/2.6)` (then trim the bottom end, e.g. rescale 24..255 → 0..255)
+  to the logo's RGB before publishing. Do NOT do this to text or flat fills.
+- **Hard alpha.** Threshold alpha at 128 so edges are one pixel of colour, not
+  a halo of dithered half-pixels.
+- **Size:** 20 px on a 64×64 gamecast, 28 px on 64×128. Two logos of full tile
+  size collide; keep a gutter of at least 2 px.
+
+Adapted from Adafruit's LED Matrix Sports Scoreboard guide, "Prep the Team Logos"
+(https://learn.adafruit.com/led-matrix-sports-scoreboard/prep-the-team-logos) —
+that guide uses RGB565 + error diffusion, which this server does not; take the
+crop and the gamma handling, skip the dithering.
 
 ## What the field looks like on a real 64×32 display
 
@@ -159,9 +184,14 @@ playlist item's `duration_ms` (a 24-frame clip with `duration_ms: 30000` is a
 | Tool | Use |
 |---|---|
 | `tools/testcard.py out.png W H across down` | orientation + chain-order card (per-panel letter + corner bracket + wall outline) |
+| `tools/commission.py` | commissioned-wall protocol: letter card, self-check, prints `settings.toml` lines (see `references/commissioning.md`) |
 | `tools/demo.py --device ID` | publishes ten demo assets as `demo-<name>` playlists |
 | `tools/preview.py` | writes PNG/GIF previews from the server's own rendered clips |
 | `tools/wake_preview.py` | GIF simulation of a brightness fade |
 | `tools/gen_palette.py` | regenerates `client/palette.py` after a palette change |
 
 All of them run from the server's venv: `cd server && uv run python ../tools/<tool>.py`.
+
+## References
+
+- Adafruit, *LED Matrix Sports Scoreboard* — [Prep the Team Logos](https://learn.adafruit.com/led-matrix-sports-scoreboard/prep-the-team-logos) (logo crop and gamma handling; RGB565/error-diffusion specifics do not apply).

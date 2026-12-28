@@ -1,0 +1,15 @@
+[Unit]
+Description=LED wall countdown publisher
+After=network-online.target led-panel-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/led_panel_remote_control/tools/wall
+EnvironmentFile=%h/.secrets/led-wall.env
+ExecStart=/usr/bin/env uv run --with httpx --with pillow --with numpy python countdown_loop.py --playlist countdown --interval 10 --hold-ms 5000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

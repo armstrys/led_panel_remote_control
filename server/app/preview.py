@@ -61,13 +61,16 @@ def profile_for(device: dict) -> render.Profile:
 def geometry_line(device: dict) -> str:
     bits = [f"{device['width']}x{device['height']}"]
     if device.get("panel_width") and device.get("panel_height"):
-        across = device["width"] // device["panel_width"]
-        down = device["height"] // device["panel_height"]
+        profile = profile_for(device)
+        layout = render.panel_layout(profile)
         rots = device.get("panel_rotations") or ""
         bits.append(
-            f"{across}x{down} of {device['panel_width']}x{device['panel_height']}"
+            f"{layout['across_v']}x{layout['down_v']} of "
+            f"{layout['mounted_w']}x{layout['mounted_h']}"
             + (f", panel rotations {rots}" if rots else "")
         )
+        if layout["odd"]:
+            bits.append(f"viewer wall {layout['viewer_w']}x{layout['viewer_h']}")
     if device.get("rotation"):
         bits.append(f"rotation {device['rotation']}")
     if device.get("mirror"):
@@ -95,7 +98,7 @@ def served(
     meta = zclip.unpack(data)
     frames = [
         np.ascontiguousarray(
-            render.orient_panels(
+            render.unorient_panels(
                 np.frombuffer(raw, dtype=np.uint8).reshape(
                     meta["height"], meta["width"]
                 ),
@@ -135,6 +138,7 @@ def payload(store, settings, device: dict) -> dict:
         "age_s": age,
         "geometry": geometry_line(device),
         "truncated": body.get("truncated", False),
+        "missing": body.get("missing", 0),
         "clip": body.get("clip"),
         # the page watches this to know when to reload the picture
         "version": body["version"],

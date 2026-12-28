@@ -41,6 +41,7 @@ playlist (currently `idle`: one black frame).
 
 | Priority | Who | Lease | Why |
 |---|---|---|---|
+| 1000 | manual pick on `/manage` (server claim) | permanent | a human is holding the wall; **Resume automatic** clears it |
 | 200 | one-off card (`card.py --minutes N`) | minutes | a human just asked for this |
 | 100 | live gamecast | 90 s, renewed | a game in progress beats everything ambient |
 | 80 | countdown / date-driven event | 120 s, renewed | steps aside 6 h after midnight |
@@ -86,10 +87,12 @@ device row per design** (`wall4-countdown`, `wall4-newyear`, `wall4-gamecast`) �
 the viewer shows one clip per device, so separate rows are how you see them all
 at once on the index page (which now draws a thumbnail per row).
 
-The real board cannot poll this geometry yet: a strip mounted at 90°/270° is not
-something `panel_rotations` (0/180 only) can express. When the 4-across hardware
-is up, that needs the `panel_mounting` axis in `render.orient_panels` plus a
-client settings param.
+The real board declares the native strip and per-panel mounting axis:
+`PANEL_WIDTH=64 PANEL_HEIGHT=32 PANELS_ACROSS=1 PANELS_DOWN=4` with
+`PANEL_ROTATIONS="90,90,90,90"` (all four mounted on their side) — the server
+swaps the viewer grid to the 128×64 surface. `panel_mounting` is accepted as an
+alias for `panel_rotations` and `tools/commission.py` prints the exact lines.
+The stand-in row below is still useful for previewing without the hardware.
 
 ## The 4-panel vertical wall (64×128)
 
@@ -148,15 +151,24 @@ Contact sheet: `screens-4panel.png` (countdown ×4 states + gamecast).
 
 ## systemd (user)
 
+Run every service from this repo — `tools/wall/` is the only tracked source;
+the old untracked copies (`~/projects/led_wall`, `~/projects/led-wall`) are
+retired. The unit files are checked in under [`deploy/`](deploy/) and point
+`WorkingDirectory` at the repo checkout:
+
 ```
 led-panel-server.service  server on :8090
 led-switchboard.service   switchboard.py --device probe --interval 5 --fallback idle
-led-countdown.service     countdown_loop.py --playlist countdown
-led-gamecast.service      (disabled: NFL off-season) gamecast_loop.py --team IND
+led-countdown.service     countdown_loop.py --playlist countdown --interval 10 --hold-ms 5000
+led-basketball.service    basketball_gamecast.py --league womens-college-basketball --device probe --playlist basketball
 ```
 
-All three read `~/.secrets/led-wall.env`; the server reads
-`~/.secrets/led-panel.env`.
+All three read `~/.secrets/led-wall.env` (`LED_SERVER` / `LED_PUBLISH_TOKEN`,
+with `SERVER_URL` / `PUBLISH_TOKEN` also accepted); the server reads
+`~/.secrets/led-panel.env`. `switchboard.py` mirrors local service claims to the
+server claims table so `/manage` can show who wants the wall and honour a human
+manual claim (priority 1000, permanent). See `deploy/README.md` for install
+steps and the basketball renderer caveat.
 
 ## Still missing (deliberate)
 

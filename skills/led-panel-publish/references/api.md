@@ -18,11 +18,15 @@ Every error body is `{"detail": "<one string>"}`.
 | chain order | panel 1 = the one with the controller plugged in, then cable order, filling the wall left→right then top→bottom |
 | logical canvas | what you author in: the wall, or turned on its side when `rotation` is 90/270 |
 | display `rotation` / `mirror` | how the whole wall sits vs the authored canvas (0/90/180/270 clockwise, mirror = horizontal flip) |
-| `panel_rotations` | per panel in chain order, `0` or `180` — the flip that undoes an upside-down mounting, e.g. `"180,0"` |
+| `panel_rotations` | per panel in chain order, `0`/`90`/`180`/`270` — the clockwise correction that makes that panel read upright, e.g. `"180,0"` or `"270,90"` (also accepted as `panel_mounting`) |
 
-Rendering order (all server-side): logical canvas → fit source (letterbox,
-nearest-neighbour unless exact match) → rotate → mirror → slice into panels and
-apply `panel_rotations` → gamma 2.6 → Bayer 8×8 dither → RGB332 → `.zclip`.
+Rendering order (all server-side): logical canvas (viewer W/H from mounted
+panel sizes) → fit source (letterbox, nearest-neighbour unless exact match) →
+rotate → mirror → slice into panels and apply `panel_rotations` → gamma 2.6 →
+Bayer 8×8 dither → RGB332 → `.zclip`. A `90`/`270` panel is mounted on its
+side: the native buffer stays `panel_width × panel_height` tiles, the viewer
+grid swaps axes for all-odd panels, and a mixed 90/270 + 0/180 on rectangular
+panels is `400`.
 
 ## Device (read scope)
 
@@ -31,7 +35,8 @@ apply `panel_rotations` → gamma 2.6 → Bayer 8×8 dither → RGB332 → `.zcl
 Query: `width`, `height` (1–255), `rotation` (0/90/180/270), `mirror` (0/1),
 `max_clip_bytes` (optional, clamped to the server's `MAX_CLIP_BYTES`),
 `panel_width`, `panel_height` (optional, must divide the buffer evenly),
-`panel_rotations` (optional comma list of 0/180, one per panel).
+`panel_rotations` (optional comma list of 0/90/180/270, one per panel;
+`panel_mounting` is an alias).
 
 Header: `If-None-Match: "<version>"`.
 
@@ -44,6 +49,7 @@ Header: `If-None-Match: "<version>"`.
   "brightness": 0.75,
   "fade_ms": 30000,
   "truncated": false,
+  "missing": 0,
   "clip": {
     "hash": "ab12…",
     "url": "/api/v1/assets/ab12….zclip",
@@ -59,6 +65,8 @@ Header: `If-None-Match: "<version>"`.
   strips quotes from `If-None-Match`. `304 Not Modified` when it matches.
 - `clip` may be `null` → display black.
 - `truncated: true` → frames were dropped to fit `max_clip_bytes`.
+- `missing` → how many playlist items reference deleted content (skipped, but
+  counted so a broken playlist is visible).
 - `migrate_url` is a one-shot: queued by `POST /api/v1/devices/{id}/migrate`
   and handed out exactly once (the next manifest has it `null` again, with a
   different `version`). The board switches host, clears its ETag and saves it to
@@ -101,8 +109,11 @@ zero-padded width of at least 2 digits, same pixel size. Response `201`:
 
 ### `GET /api/v1/content` · `GET /api/v1/content/{id}` · `DELETE /api/v1/content/{id}`
 
-`DELETE` → 409 while a playlist references the content, unless `?force=true`
-(the item is then skipped at render time).
+`GET /api/v1/content` (id, name, frame_count, created_at) is public read-only.
+`GET /api/v1/content/{id}` (with base durations) is publish scope.
+`DELETE` → 409 while a playlist references the content, unless
+`?force=true` (orphans it) or `?remove_from_playlists=true` (removes the id from
+those playlists first, then deletes).
 
 ### `PUT /api/v1/playlists/{name}`
 
@@ -113,10 +124,13 @@ zero-padded width of at least 2 digits, same pixel size. Response `201`:
 `duration_ms` = total hold for that item, scaled proportionally across the
 item's frames (min 10 ms each, leftover ms folded into the last frame). Omitted
 → the content's own timing. Flattening happens at render time, so the frame
-budget is not checked here. Non-empty `items`, existing content ids, positive
-durations.
+budget is not rejected here; the response carries `warnings` when the summed
+frame count exceeds the budget of a device the playlist is assigned to.
+Non-empty `items`, existing content ids, positive durations.
 
 ### `GET /api/v1/playlists` · `DELETE /api/v1/playlists/{name}`
+
+`GET` is public read-only; `PUT`/`DELETE` need publish scope.
 
 ### `PUT /api/v1/assign/{target}`
 
@@ -156,11 +170,22 @@ board's LAN config port requires its own `CONFIG_KEY` (see the repo README).
 ### `GET /api/v1/assignments` · `DELETE /api/v1/assign/{target}`
 
 List every assignment (`target`, `playlist`, `brightness`, `fade_ms`,
-`poll_interval_ms`) and clear one. Publish scope.
+`poll_interval_ms`) and clear one. `GET` is public read-only; `DELETE` needs
+publish scope.
+
+### `GET /api/v1/claims` · `PUT /api/v1/claims/{name}` · `DELETE /api/v1/claims/{name}`
+
+Who wants the wall. `GET` is public read-only and returns live claims
+(`name`, `playlist`, `priority`, `expires_at` — `null` means permanent —
+`note`, `created_at`, `source`). A human pick on `/manage` writes
+`name=manual`, `priority=1000`, `ttl_s=null`; services mirror their local
+claims with `source=service`. `PUT` body
+`{playlist, priority, ttl_s, note, source}` needs publish scope; `DELETE` drops
+a claim ("Resume automatic").
 
 ### `GET /api/v1/content/{id}/thumb.png`
 
-First frame as a PNG thumbnail, publish scope. `404` if the content or its
+First frame as a PNG thumbnail, public read-only. `404` if the content or its
 source is gone.
 
 ### `GET /healthz`
@@ -169,10 +194,13 @@ Unauthenticated `{"status":"ok"}`.
 
 ## Unauthenticated surface (read-only by design)
 
-`GET /`, `GET /manage` (the browser dashboard — a shell, it asks for a publish
-key and keeps it in `sessionStorage`), `GET /preview/{device_id}`,
-`GET /api/v1/preview/devices`, and `GET /api/v1/device/{id}/preview{,.png,.gif}`.
-None of them return tokens, and none write.
+`GET /`, `GET /manage` (the human dashboard — reads load with no key; it asks
+for a publish key only to edit and keeps it in `sessionStorage`),
+`GET /preview/{device_id}`, `GET /api/v1/preview/devices` (includes
+`max_clip_bytes` and `poll_interval_ms`), `GET /api/v1/device/{id}/preview{,.png,.gif}`
+(png/gif 404 detail is `no assignment` vs `unknown device`), and the read-only
+`GET /api/v1/content`, `/playlists`, `/assignments`, `/claims` and
+`/content/{id}/thumb.png`. None of them return tokens, and none write.
 
 ## Server env
 

@@ -11,10 +11,15 @@ from __future__ import annotations
 import argparse
 import os
 import struct
+import sys
+from pathlib import Path
 
 import httpx
 import numpy as np
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "server"))
+from app.render import Profile, unorient_panels  # noqa: E402
 
 SERVER = os.environ.get("LED_SERVER") or os.environ.get("SERVER_URL", "http://127.0.0.1:8090")
 TOKEN = os.environ.get("LED_PUBLISH_TOKEN") or os.environ.get("PUBLISH_TOKEN", "")
@@ -40,17 +45,11 @@ def unpack(data: bytes):
 def viewer_view(idx: np.ndarray, w: int, h: int, panel: tuple[int, int], rotations: list[int]):
     if not rotations:
         return idx
-    pw, ph = panel
-    out = idx.copy()
-    k = 0
-    for row in range(h // ph):
-        for col in range(w // pw):
-            if rotations[k] == 180:
-                ys = slice(row * ph, (row + 1) * ph)
-                xs = slice(col * pw, (col + 1) * pw)
-                out[ys, xs] = np.rot90(idx[ys, xs], 2)
-            k += 1
-    return out
+    profile = Profile(
+        width=w, height=h, panel_width=panel[0], panel_height=panel[1],
+        panel_rotations=tuple(rotations),
+    )
+    return unorient_panels(idx, profile)
 
 
 def fetch_frame(device: str, w: int, h: int, panel_width: int, panel_height: int, rotations: str, budget: int):

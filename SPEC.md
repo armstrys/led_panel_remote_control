@@ -56,7 +56,7 @@ in the order a person thinks about it:
 | **chain order** | Panel 1 is the one the controller is plugged into; panel 2 hangs off panel 1's HUB75 OUT, and so on. The chain fills the wall in reading order: left to right across a row, then the next row down. |
 | **logical canvas** | The space content is authored in. `rotation ∈ {0,180}` → the canvas is the wall; `rotation ∈ {90,270}` → the canvas is the wall turned on its side (`height` wide, `width` tall). |
 | **display rotation / mirror** | How the whole wall sits relative to the authored canvas. Applies to every panel equally. |
-| **panel orientation** | Per panel, in chain order: the 180° flip that undoes that panel's physical mounting. `panel_rotations = "180,0"` means panel 1 is mounted upside down and panel 2 is upright. Default: every panel `0`. |
+| **panel orientation** | Per panel, in chain order: the clockwise correction (`0`/`90`/`180`/`270`) the server applies to that panel's slice so it reads upright. `panel_rotations = "180,0"` means panel 1 is mounted upside down and panel 2 is upright; `"270,90"` means two panels mounted on their side. Default: every panel `0`. `panel_mounting` is accepted as an alias. |
 
 A panel is **upright** when an upright image written to its part of the buffer
 appears upright to a viewer. A panel mounted upside down is not upright, and
@@ -65,17 +65,23 @@ gets `180` in `panel_rotations`.
 Server render parameters for a device: `width`, `height`, `rotation`
 (0/90/180/270, clockwise), `mirror` (bool), `panel_width`, `panel_height`
 (optional; without them the buffer is one panel), `panel_rotations` (optional; comma
-list of `0`/`180`, one per panel in chain order).
+list of `0`/`90`/`180`/`270`, one per panel in chain order).
 
 `panel_rotations` is **relative**: `0` means that panel reads the same way as
-the wall's declared orientation, `180` means it is mounted the other way up. It
-is therefore independent of the display `rotation`/`mirror` — turning the whole
+the wall's declared orientation, `180` means it is mounted the other way up,
+and `90`/`270` mean it is mounted on its side. A quarter-turn panel swaps that
+panel's mounted size (`panel_height` × `panel_width`), so the wall's viewer
+W/H are computed from the mounted sizes — the native byte buffer stays a grid
+of `panel_width × panel_height` tiles, and all-odd rotations swap the grid
+axes. It is independent of the display `rotation`/`mirror` — turning the whole
 wall never changes the per-panel entries.
 
-Limits in v1: `panel_rotations` entries are `0` or `180` (per-panel mirror and
-90-degree panel mounting are not expressible; a rectangular panel cannot be
-tiled rotated 90 by the driver), and the panel chain must follow reading order
-(left to right, then the next row down).
+Limits in v1: per-panel mirror is not expressible (a mirrored panel is a
+ribbon/bracket fault, not a mounting choice); mixing `90`/`270` with `0`/`180`
+on rectangular panels is rejected (`400`); and the panel chain must follow
+reading order (left to right, then the next row down). `tools/commission.py`
+turns what a person sees into the exact `settings.toml` lines (protocol in
+`skills/led-panel-publish/references/commissioning.md`).
 
 Rendering rules, all applied server-side:
 
@@ -172,11 +178,12 @@ Base path `/api/v1`. JSON except assets.
 Keys are compared with a constant-time comparison, and the server refuses to
 start without `DEVICE_TOKEN` and at least one publisher key.
 
-The preview routes (§ `preview`) and the two HTML pages are the one deliberate
-exception: they are **unauthenticated read-only**, because a token over
-plaintext HTTP provides no confidentiality and the data is already on a lit
-wall. They never accept a token, never write, and never expose the content
-API.
+The preview routes (§ `preview`), the HTML pages, and the read-only list
+routes (`GET /api/v1/content`, `/playlists`, `/assignments`, `/claims`,
+`GET /api/v1/content/{id}/thumb.png`) are the deliberate exception: they are
+**unauthenticated read-only**, because a token over plaintext HTTP provides no
+confidentiality and the data is already on a lit wall. They never write; the
+mutating routes stay publish-scoped.
 
 ### Errors
 
@@ -215,6 +222,7 @@ Response `200`:
   "brightness": 0.75,
   "fade_ms": 30000,
   "truncated": false,
+  "missing": 0,
   "clip": {
     "hash": "ab12...",
     "url": "/api/v1/assets/ab12....zclip",
@@ -231,7 +239,8 @@ Response `200`:
 Because the board boots dark and ramps to the first manifest's brightness, a
 large `fade_ms` (e.g. 30000) gives a gentle wake-up sequence.
 `truncated` is `true` when frames/items were dropped to fit `max_clip_bytes`
-(server logs a warning; client may ignore the field).
+(server logs a warning; client may ignore the field). `missing` is the number of
+playlist items that referenced deleted content and were skipped at flatten time.
 `migrate_url` is a one-shot server move (§7.5): the manifest poll that carries
 it also clears it, so the next manifest has `null` again. A preview of the wall
 never takes it.
@@ -278,7 +287,11 @@ GIF ingest clamps per-frame duration to ≥ 20 ms.
 
 #### `GET /api/v1/content` · `GET /api/v1/content/{id}` · `DELETE /api/v1/content/{id}`
 
-`DELETE` is rejected if referenced by a playlist unless `?force=true`.
+`GET /api/v1/content` is public read-only (`id`, `name`, `frame_count`,
+`created_at`); `GET /api/v1/content/{id}` is publish scope. `DELETE` is rejected
+with `409` naming the playlists if referenced, unless `?force=true` (orphans the
+items) or `?remove_from_playlists=true` (removes the id from those playlists,
+then deletes).
 
 #### `PUT /api/v1/playlists/{name}`
 
@@ -296,7 +309,9 @@ GIF ingest clamps per-frame duration to ≥ 20 ms.
   on the requesting device's geometry and `max_clip_bytes` — neither is known
   when the playlist is published.
 - `PUT` validates structure only (content ids exist, durations positive,
-  non-empty items). No frame-budget rejection at publish.
+  non-empty items). No frame-budget rejection at publish; the response carries a
+  `warnings` list when the summed frame count exceeds the budget of a device the
+  playlist is assigned to.
 - At render, if the flattened clip exceeds `max_clip_bytes`, **truncate-to-fit**
   on whole-frame boundaries (drop trailing frames/items), log a warning, and set
   `truncated: true`. Nothing fits → `clip: null`.
@@ -304,6 +319,8 @@ GIF ingest clamps per-frame duration to ≥ 20 ms.
   time; an empty result yields `clip: null`.
 
 #### `GET /api/v1/playlists` · `DELETE /api/v1/playlists/{name}`
+
+`GET` is public read-only; `DELETE` needs publish scope.
 
 #### `PUT /api/v1/assign/{target}`
 
@@ -340,18 +357,27 @@ LAN config port requires its `CONFIG_KEY` (§7.5).
 #### `GET /api/v1/assignments` · `DELETE /api/v1/assign/{target}`
 
 Every assignment (`target`, `playlist`, `brightness`, `fade_ms`,
-`poll_interval_ms`) and a way to clear one. Publish scope.
+`poll_interval_ms`) and a way to clear one. `GET` is public read-only; `DELETE`
+needs publish scope.
+
+#### `GET /api/v1/claims` · `PUT /api/v1/claims/{name}` · `DELETE /api/v1/claims/{name}`
+
+Who wants the wall. `GET` is public read-only; `PUT`/`DELETE` need publish
+scope. A claim is `{name, playlist, priority, expires_at, note, created_at,
+source}`; `expires_at: null` is permanent. A human pick on `/manage` writes
+`name=manual`, `priority=1000`, `ttl_s=null`.
 
 #### `GET /api/v1/content/{content_id}/thumb.png`
 
-First frame of the content as a PNG thumbnail, publish scope.
+First frame of the content as a PNG thumbnail, public read-only.
 
 #### `GET /manage`
 
-Self-contained browser dashboard (content, playlists, devices, assignments).
-Served unauthenticated like `/` and `/preview/{id}`: it is a shell that asks the
-visitor for a publish key and keeps it in `sessionStorage`, so the only thing an
-anonymous request can read is the empty form.
+Self-contained browser dashboard (content, playlists, devices, assignments,
+claims). Served unauthenticated like `/` and `/preview/{id}`: reads load with no
+key (public read-only API), while a publish key is asked for only to edit and
+kept in `sessionStorage`. A human pick writes the permanent manual claim so the
+switchboard keeps it; *Resume automatic* deletes it.
 
 #### `GET /api/v1/device/{device_id}/preview` · `preview.png` · `preview.gif`
 
@@ -363,10 +389,10 @@ when no clip is assigned.
 
 - **`preview`** — JSON: `playlist`, `brightness`, `fade_ms`,
   `poll_interval_ms`, `clip` (the manifest's hash/frame_count/duration_ms),
-  `truncated`, and `online`/`age_s` from `last_seen` (online = seen within
-  `max(60 s, 2 × poll_interval_ms)`, so a wall moved to a slow poll interval is
-  not called off between its check-ins). `geometry` is a human-readable line
-  for a page.
+  `truncated`, `missing`, and `online`/`age_s` from `last_seen` (online = seen
+  within `max(60 s, 2 × poll_interval_ms)`, so a wall moved to a slow poll
+  interval is not called off between its check-ins). `geometry` is a
+  human-readable line for a page.
 - **`preview.png?frame=N`** — one frame as PNG, `X-Clip-Hash` response header.
   RGB332 indices are re-expanded through the client palette **and the per-panel
   flips are undone**, so it is the viewer's view, not the raw framebuffer.
@@ -377,8 +403,9 @@ when no clip is assigned.
 `GET /` and `GET /preview/{device_id}` serve two self-contained HTML pages
 (no external CSS/JS/fonts) that poll these routes: the list of devices, and one
 wall large enough to read. `GET /api/v1/preview/devices` is the public device
-list they use (id, geometry, `last_seen`, `assignment`, `online` — no
-`max_clip_bytes`).
+list they use (id, geometry, `last_seen`, `assignment`, `online`,
+`poll_interval_ms`, `max_clip_bytes`). PNG/GIF `404` bodies distinguish
+`{"detail": "no assignment"}` from `{"detail": "unknown device"}`.
 
 **Why no token:** a token over plaintext HTTP hides nothing from anyone who can
 read the wire, and this data is already lit up on a wall in the room. Requiring
@@ -457,13 +484,15 @@ PANEL_WIDTH = 64
 PANEL_HEIGHT = 32
 PANELS_ACROSS = 1
 PANELS_DOWN = 1
-PANEL_ROTATIONS = ""    # per panel, chain order: "180,0" = panel 1 upside down
+PANEL_ROTATIONS = ""    # per panel, chain order, clockwise correction 0/90/180/270
+PANEL_MOUNTING = ""     # optional alias for PANEL_ROTATIONS
 ROTATION = 0            # whole wall: 0/90/180/270 clockwise
 MIRROR = false          # whole wall horizontal flip
 MAX_CLIP_BYTES = 131072   # frame-buffer budget, sent as max_clip_bytes
 ```
 
-Changing mounting = edit `settings.toml`; server renders the new variant.
+Changing mounting = edit `settings.toml` (or push geometry via `/config`, which
+applies live rotations and resets for sizes); server renders the new variant.
 
 ### Main loop
 
@@ -543,10 +572,14 @@ is pushed directly to it over the LAN:
 - The client runs a tiny HTTP endpoint on `CONFIG_PORT` (default 8088):
   - `GET /config` → `server_url`, `device_id`, `device_token_set`, `pushed`,
     and the read-only geometry in use.
-  - `PUT /config` → any of `server_url`, `device_id`, `device_token`. Applied
-    immediately (new host/device/token, ETag cleared, next poll immediate) and
-    stored in `microcontroller.nvm`, so it survives a reboot. Geometry is
-    rejected: it needs a new display buffer, so it stays in `settings.toml`.
+  - `PUT /config` → any of `server_url`, `device_id`, `device_token`, and the
+    geometry keys `panel_width`, `panel_height`, `panels_across`, `panels_down`,
+    `panel_rotations` (0/90/180/270), `rotation`, `mirror`, `max_clip_bytes`.
+    Identity and live geometry (`rotation`/`mirror`/`panel_rotations`) apply
+    immediately (ETag cleared, next poll immediate); sizes and `max_clip_bytes`
+    are stored in `microcontroller.nvm` and reset the board so `code.py`
+    rebuilds the display from the merged config (`reboot: true` in the reply).
+    Everything persists in NVM, so it survives a reboot.
 - The board advertises `<device_id>.local` and `_ledpanel._tcp` over mDNS when
   the firmware supports `mdns`, so the pusher does not need its address.
 - `tools/push_config.py` is the stdlib-only pusher; `--clear` (`PUT

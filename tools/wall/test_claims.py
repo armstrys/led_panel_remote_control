@@ -67,3 +67,23 @@ def test_idle_service_lapses_to_fallback():
     claims.claim("dead", "dead", 200, ttl_s=-5)
     claims.claim("countdown", "countdown", 80, 60)
     assert claims.winner().name == "countdown"
+
+
+def test_manual_permanent_claim_wins_forever():
+    claims.claim("gamecast", "gamecast", 100, 60)
+    claims.claim("manual", "card", 1000, None, note="picked on /manage")
+    assert claims.winner().name == "manual"
+    manual = next(c for c in claims.load() if c.name == "manual")
+    assert manual.expires_at is None
+    # far in the future: still live, never expired by a None comparison
+    assert claims.winner(now=time.time() + 10_000_000).name == "manual"
+
+
+def test_null_expires_at_in_a_file_does_not_crash_the_sweep():
+    claims.CLAIMS.mkdir(parents=True)
+    (claims.CLAIMS / "manual.json").write_text(
+        '{"name":"manual","playlist":"card","priority":1000,"expires_at":null,"note":""}'
+    )
+    claims.claim("clock", "clock", 30, 60)
+    assert claims.winner().name == "manual"
+    assert len(claims.load()) == 2
